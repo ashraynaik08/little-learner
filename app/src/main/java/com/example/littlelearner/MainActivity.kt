@@ -5,13 +5,8 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,6 +21,7 @@ import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
@@ -446,13 +442,12 @@ private fun ProduceGame(onBack: () -> Unit, teacher: (String) -> Unit) {
                                     if (mistakes == 3) hint = true
                                 }
                             }, contentAlignment = Alignment.Center) {
-                            AnimatedVisibility(
-                                visible = !(selected == item.name && isEating),
-                                enter = fadeIn(tween(220)) + scaleIn(tween(220)),
-                                exit = fadeOut(tween(700)) + scaleOut(tween(700))
-                            ) {
-                                Image(painterResource(item.image), contentDescription = item.name, modifier = Modifier.fillMaxSize().padding(5.dp), contentScale = ContentScale.Fit)
-                            }
+                            val itemScale by animateFloatAsState(
+                                targetValue = if (selected == item.name && isEating) 0f else 1f,
+                                animationSpec = tween(700),
+                                label = "eat-${item.name}"
+                            )
+                            Image(painterResource(item.image), contentDescription = item.name, modifier = Modifier.fillMaxSize().padding(5.dp).scale(itemScale).alpha(itemScale), contentScale = ContentScale.Fit)
                         }
                     }
                 }
@@ -473,7 +468,7 @@ private fun MatchGame(onBack: () -> Unit, teacher: (String) -> Unit) {
     val completed = matched.size == matchPictures.size
 
     GameScreen("Match", "Can you match the shapes?", onBack, teacher, "Tap a picture on each side") {
-        BoxWithConstraints(Modifier.fillMaxWidth().height(6 * 60.dp + 5 * 7.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth().height(395.dp)) {
             val boardWidth = maxWidth
             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 matchPictures.forEachIndexed { leftIndex, item ->
