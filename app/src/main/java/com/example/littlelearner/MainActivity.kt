@@ -141,7 +141,6 @@ private val matchPictures = listOf(
     PictureItem("Tomato", R.drawable.tomato),
     PictureItem("Carrot", R.drawable.carrot)
 )
-private val rightOrder = listOf(3, 5, 0, 4, 2, 1)
 private val lineColors = listOf(Coral, Blue, Green, Lavender, Color(0xFFE0A640), Color(0xFF65A89B))
 private val shapeObjects = listOf(
     PuzzleItem("egg", R.drawable.shape_egg),
@@ -163,6 +162,18 @@ private fun playMunchSound(context: android.content.Context) {
 private fun localBounds(coordinates: LayoutCoordinates, boardOrigin: Offset): Rect {
     val root = coordinates.boundsInRoot()
     return Rect(root.left - boardOrigin.x, root.top - boardOrigin.y, root.right - boardOrigin.x, root.bottom - boardOrigin.y)
+}
+
+private fun randomizedOrders(size: Int): Pair<List<Int>, List<Int>> {
+    val left = (0 until size).shuffled()
+    var right = (0 until size).shuffled()
+    while (left.indices.any { left[it] == right[it] }) right = (0 until size).shuffled()
+    return left to right
+}
+
+private fun localCenter(coordinates: LayoutCoordinates, boardOrigin: Offset): Offset {
+    val position = coordinates.positionInRoot()
+    return Offset(position.x - boardOrigin.x + coordinates.size.width / 2f, position.y - boardOrigin.y + coordinates.size.height / 2f)
 }
 
 @Composable
@@ -386,6 +397,9 @@ private fun CountingGame(onBack: () -> Unit, teacher: (String) -> Unit) {
 @Composable
 private fun ShapeGame(onBack: () -> Unit, teacher: (String) -> Unit) {
     val matched = remember { mutableStateMapOf<Int, Int>() }
+    var orders by remember { mutableStateOf(randomizedOrders(shapeObjects.size)) }
+    val objectOrder = orders.first
+    val shapeOrder = orders.second
     var mistakes by remember { mutableIntStateOf(0) }
     var hint by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
@@ -393,6 +407,8 @@ private fun ShapeGame(onBack: () -> Unit, teacher: (String) -> Unit) {
     var boardOrigin by remember { mutableStateOf(Offset.Zero) }
     val objectRects = remember { mutableStateMapOf<Int, Rect>() }
     val shapeRects = remember { mutableStateMapOf<Int, Rect>() }
+    val objectCenters = remember { mutableStateMapOf<Int, Offset>() }
+    val shapeCenters = remember { mutableStateMapOf<Int, Offset>() }
     val completed = matched.size == shapeObjects.size
     GameScreen("Shapes", "Can you match the shapes? Drag each object to its shape.", onBack, teacher, "Drag each object onto its shape") {
         BoxWithConstraints(
@@ -406,8 +422,10 @@ private fun ShapeGame(onBack: () -> Unit, teacher: (String) -> Unit) {
                             contentAlignment = Alignment.Center
                         ) {
                             Column(Modifier.widthIn(max = 126.dp).fillMaxHeight().background(Color.White, RoundedCornerShape(19.dp)).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                                Image(painterResource(item.image), contentDescription = item.name, modifier = Modifier.size(58.dp), contentScale = ContentScale.Fit)
-                                Text(item.name, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 1)
+                                val objectIndex = objectOrder[index]
+                                val displayedItem = shapeObjects[objectIndex]
+                                Image(painterResource(displayedItem.image), contentDescription = displayedItem.name, modifier = Modifier.size(58.dp).onGloballyPositioned { objectCenters[index] = localCenter(it, boardOrigin) }, contentScale = ContentScale.Fit)
+                                Text(displayedItem.name, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 1)
                             }
                         }
                         Box(
@@ -415,8 +433,9 @@ private fun ShapeGame(onBack: () -> Unit, teacher: (String) -> Unit) {
                             contentAlignment = Alignment.Center
                         ) {
                             Column(Modifier.widthIn(max = 126.dp).fillMaxHeight().background(Color(0xFFEAF4E7), RoundedCornerShape(19.dp)).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                                ShapeGlyph(shapeNames[index], Modifier.size(52.dp))
-                                Text(shapeNames[index], fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Ink)
+                                val shapeIndex = shapeOrder[index]
+                                ShapeGlyph(shapeNames[shapeIndex], Modifier.size(52.dp)) { shapeCenters[index] = localCenter(it, boardOrigin) }
+                                Text(shapeNames[shapeIndex], fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Ink)
                             }
                         }
                     }
@@ -428,11 +447,9 @@ private fun ShapeGame(onBack: () -> Unit, teacher: (String) -> Unit) {
                         val left = objectRects.entries.firstOrNull { it.value.contains(point) && it.key !in matched.keys }
                         val right = shapeRects.entries.firstOrNull { it.value.contains(point) && it.key !in matched.values }
                         if (left != null) {
-                            val r = left.value
-                            drag = LineDrag(0, left.key, Offset(r.center.x + 34.dp.toPx(), r.center.y), point)
+                            objectCenters[left.key]?.let { drag = LineDrag(0, left.key, it, point) }
                         } else if (right != null) {
-                            val r = right.value
-                            drag = LineDrag(1, right.key, Offset(r.center.x - 34.dp.toPx(), r.center.y), point)
+                            shapeCenters[right.key]?.let { drag = LineDrag(1, right.key, it, point) }
                         }
                     },
                     onDrag = { change, delta ->
@@ -444,17 +461,22 @@ private fun ShapeGame(onBack: () -> Unit, teacher: (String) -> Unit) {
                         if (path != null) {
                             val dropRects = if (path.side == 0) shapeRects else objectRects
                             val target = dropRects.entries.firstOrNull { it.value.contains(path.current) }?.key
-                            val objectIndex = if (path.side == 0) path.index else target
-                            val shapeIndex = if (path.side == 0) target else path.index
-                            if (objectIndex != null && shapeIndex != null && objectIndex == shapeIndex) {
-                                matched[objectIndex] = shapeIndex
+                            val objectRow = if (path.side == 0) path.index else target
+                            val shapeRow = if (path.side == 0) target else path.index
+                            val correct = objectRow != null && shapeRow != null && objectOrder[objectRow] == shapeOrder[shapeRow]
+                            if (objectRow != null && shapeRow != null && correct) {
+                                matched[objectRow] = shapeRow
                                 mistakes = 0
                                 hint = false
                                 message = if (matched.size == shapeObjects.size) "$PRAISE All six matched!" else PRAISE
                                 teacher(message)
                             } else {
                                 mistakes++
-                                val clue = if (path.side == 0) "Try the ${shapeNames[path.index].lowercase()} shape." else "Try the ${shapeObjects[path.index].name}."
+                                val clue = if (path.side == 0) {
+                                    "Try the ${shapeNames[objectOrder[path.index]].lowercase()} shape."
+                                } else {
+                                    "Try the ${shapeObjects[shapeOrder[path.index]].name}."
+                                }
                                 message = if (mistakes >= 3) "$TRY_AGAIN Hint: $clue" else TRY_AGAIN
                                 if (mistakes >= 3) hint = true
                                 teacher(message)
@@ -466,10 +488,8 @@ private fun ShapeGame(onBack: () -> Unit, teacher: (String) -> Unit) {
                 )
             }) {
                 matched.forEach { (objectIndex, shapeIndex) ->
-                    val left = objectRects[objectIndex] ?: return@forEach
-                    val right = shapeRects[shapeIndex] ?: return@forEach
-                    val start = Offset(left.center.x + 34.dp.toPx(), left.center.y)
-                    val end = Offset(right.center.x - 34.dp.toPx(), right.center.y)
+                    val start = objectCenters[objectIndex] ?: return@forEach
+                    val end = shapeCenters[shapeIndex] ?: return@forEach
                     drawLine(lineColors[objectIndex], start, end, strokeWidth = 5.dp.toPx(), cap = StrokeCap.Round)
                     drawCircle(lineColors[objectIndex], radius = 6.dp.toPx(), center = start)
                     drawCircle(lineColors[objectIndex], radius = 6.dp.toPx(), center = end)
@@ -486,13 +506,13 @@ private fun ShapeGame(onBack: () -> Unit, teacher: (String) -> Unit) {
         }
         if (completed) {
             Spacer(Modifier.height(8.dp))
-            NextButton("Play again") { matched.clear(); mistakes = 0; hint = false; message = "" }
+            NextButton("Play again") { matched.clear(); orders = randomizedOrders(shapeObjects.size); mistakes = 0; hint = false; message = "" }
         }
     }
 }
 
 @Composable
-private fun ShapeGlyph(name: String, modifier: Modifier = Modifier) {
+private fun ShapeGlyph(name: String, modifier: Modifier = Modifier, onPositioned: (LayoutCoordinates) -> Unit = {}) {
     val color = when (name) {
         "Oval" -> Green
         "Sphere" -> Coral
@@ -501,7 +521,7 @@ private fun ShapeGlyph(name: String, modifier: Modifier = Modifier) {
         "Cube" -> Blue
         else -> Lavender
     }
-    Canvas(modifier) {
+    Canvas(modifier.onGloballyPositioned(onPositioned)) {
         val w = size.width
         val h = size.height
         val center = Offset(w / 2f, h / 2f)
@@ -675,6 +695,9 @@ private fun ProduceGame(onBack: () -> Unit, teacher: (String) -> Unit) {
 @Composable
 private fun MatchGame(onBack: () -> Unit, teacher: (String) -> Unit) {
     val matched = remember { mutableStateMapOf<Int, Int>() }
+    var orders by remember { mutableStateOf(randomizedOrders(matchPictures.size)) }
+    val leftOrder = orders.first
+    val rightOrder = orders.second
     var mistakes by remember { mutableIntStateOf(0) }
     var hint by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
@@ -682,6 +705,8 @@ private fun MatchGame(onBack: () -> Unit, teacher: (String) -> Unit) {
     var boardOrigin by remember { mutableStateOf(Offset.Zero) }
     val leftRects = remember { mutableStateMapOf<Int, Rect>() }
     val rightRects = remember { mutableStateMapOf<Int, Rect>() }
+    val leftCenters = remember { mutableStateMapOf<Int, Offset>() }
+    val rightCenters = remember { mutableStateMapOf<Int, Offset>() }
     val completed = matched.size == matchPictures.size
 
     GameScreen("Match", "Can you match the pictures?", onBack, teacher, "Drag a line from one picture to its match") {
@@ -693,13 +718,19 @@ private fun MatchGame(onBack: () -> Unit, teacher: (String) -> Unit) {
                             Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { leftRects[rowIndex] = localBounds(it, boardOrigin) },
                             contentAlignment = Alignment.Center
                         ) {
-                            MatchPicture(item, completed = rowIndex in matched.keys)
+                            MatchPicture(
+                                matchPictures[leftOrder[rowIndex]], completed = rowIndex in matched.keys,
+                                onImagePositioned = { leftCenters[rowIndex] = localCenter(it, boardOrigin) }
+                            )
                         }
                         Box(
                             Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { rightRects[rowIndex] = localBounds(it, boardOrigin) },
                             contentAlignment = Alignment.Center
                         ) {
-                            MatchPicture(matchPictures[rightOrder[rowIndex]], completed = rightOrder[rowIndex] in matched.keys)
+                            MatchPicture(
+                                matchPictures[rightOrder[rowIndex]], completed = rowIndex in matched.values,
+                                onImagePositioned = { rightCenters[rowIndex] = localCenter(it, boardOrigin) }
+                            )
                         }
                     }
                 }
@@ -708,11 +739,11 @@ private fun MatchGame(onBack: () -> Unit, teacher: (String) -> Unit) {
                 detectDragGestures(
                     onDragStart = { point ->
                         val left = leftRects.entries.firstOrNull { it.value.contains(point) && it.key !in matched.keys }
-                        val right = rightRects.entries.firstOrNull { it.value.contains(point) && rightOrder[it.key] !in matched.keys }
+                        val right = rightRects.entries.firstOrNull { it.value.contains(point) && it.key !in matched.values }
                         if (left != null) {
-                            drag = LineDrag(0, left.key, Offset(left.value.right - 24.dp.toPx(), left.value.center.y), point)
+                            leftCenters[left.key]?.let { drag = LineDrag(0, left.key, it, point) }
                         } else if (right != null) {
-                            drag = LineDrag(1, right.key, Offset(right.value.left + 24.dp.toPx(), right.value.center.y), point)
+                            rightCenters[right.key]?.let { drag = LineDrag(1, right.key, it, point) }
                         }
                     },
                     onDrag = { change, delta ->
@@ -724,12 +755,11 @@ private fun MatchGame(onBack: () -> Unit, teacher: (String) -> Unit) {
                         if (path != null) {
                             val otherRects = if (path.side == 0) rightRects else leftRects
                             val target = otherRects.entries.firstOrNull { it.value.contains(path.current) }?.key
-                            val objectIndex = if (path.side == 0) path.index else rightOrder[path.index]
-                            val rightIndex = if (path.side == 0) target else path.index
-                            val matchIsCorrect = if (path.side == 0) target?.let { rightOrder[it] == path.index } == true
-                                else target == rightOrder[path.index]
-                            if (objectIndex != null && rightIndex != null && matchIsCorrect) {
-                                matched[objectIndex] = rightIndex
+                            val leftRow = if (path.side == 0) path.index else target
+                            val rightRow = if (path.side == 0) target else path.index
+                            val matchIsCorrect = leftRow != null && rightRow != null && leftOrder[leftRow] == rightOrder[rightRow]
+                            if (leftRow != null && rightRow != null && matchIsCorrect) {
+                                matched[leftRow] = rightRow
                                 mistakes = 0
                                 hint = false
                                 message = if (matched.size == matchPictures.size) "$PRAISE All six matched!" else PRAISE
@@ -747,10 +777,8 @@ private fun MatchGame(onBack: () -> Unit, teacher: (String) -> Unit) {
                 )
             }) {
                 matched.forEach { (leftIndex, rightIndex) ->
-                    val left = leftRects[leftIndex] ?: return@forEach
-                    val right = rightRects[rightIndex] ?: return@forEach
-                    val start = Offset(left.right - 24.dp.toPx(), left.center.y)
-                    val end = Offset(right.left + 24.dp.toPx(), right.center.y)
+                    val start = leftCenters[leftIndex] ?: return@forEach
+                    val end = rightCenters[rightIndex] ?: return@forEach
                     drawLine(lineColors[leftIndex], start, end, strokeWidth = 6.dp.toPx(), cap = StrokeCap.Round)
                     drawCircle(lineColors[leftIndex], radius = 7.dp.toPx(), center = start)
                     drawCircle(lineColors[leftIndex], radius = 7.dp.toPx(), center = end)
@@ -768,6 +796,7 @@ private fun MatchGame(onBack: () -> Unit, teacher: (String) -> Unit) {
         Spacer(Modifier.height(8.dp))
         if (completed) NextButton("Play again") {
             matched.clear()
+            orders = randomizedOrders(matchPictures.size)
             mistakes = 0
             hint = false
             message = ""
@@ -776,7 +805,7 @@ private fun MatchGame(onBack: () -> Unit, teacher: (String) -> Unit) {
 }
 
 @Composable
-private fun MatchPicture(item: PictureItem, completed: Boolean) {
+private fun MatchPicture(item: PictureItem, completed: Boolean, onImagePositioned: (LayoutCoordinates) -> Unit) {
     Column(
         Modifier.widthIn(max = 142.dp).fillMaxHeight().background(
             color = if (completed) Color(0xFFE4F1E6) else Color.White,
@@ -785,7 +814,7 @@ private fun MatchPicture(item: PictureItem, completed: Boolean) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Image(painterResource(item.image), contentDescription = item.name, modifier = Modifier.size(68.dp), contentScale = ContentScale.Fit)
+        Image(painterResource(item.image), contentDescription = item.name, modifier = Modifier.size(68.dp).onGloballyPositioned(onImagePositioned), contentScale = ContentScale.Fit)
         Text(item.name, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 1)
     }
 }
