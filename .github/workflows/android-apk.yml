@@ -15,6 +15,30 @@ jobs:
           mkdir project
           unzip -q LittleLearnerAndroid_PhoneBuild.zip -d project
 
+      - name: Fix Java and Kotlin versions
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("project/app/build.gradle.kts")
+          s = p.read_text()
+
+          old = "buildFeatures { compose = true }"
+          new = """
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+              buildFeatures { compose = true }
+          """
+
+          assert old in s, "Could not find buildFeatures configuration"
+          p.write_text(s.replace(old, new))
+          PY
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
