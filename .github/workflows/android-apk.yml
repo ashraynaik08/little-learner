@@ -1,3 +1,4 @@
+
 name: Build Little Learner APK
 
 on:
@@ -23,7 +24,12 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - uses: android-actions/setup-android@v3
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
+          packages: ''
 
       - name: Install Android SDK
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
@@ -35,4 +41,3 @@ jobs:
         with:
           name: LittleLearner-APK
           path: project/app/build/outputs/apk/debug/app-debug.apk
-
