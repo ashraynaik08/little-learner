@@ -1,15 +1,21 @@
 package com.example.littlelearner
 
 import android.os.Bundle
+import android.media.MediaPlayer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -17,26 +23,38 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.drawscope.Stroke
+import kotlinx.coroutines.coroutineScope
 import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 private val Ink = Color(0xFF263746)
 private val Cream = Color(0xFFFFFAF1)
@@ -74,8 +92,8 @@ private class TeacherVoice(context: android.content.Context) {
                 }
                 val selected: Voice? = female ?: localVoices.firstOrNull()
                 if (selected != null) tts.voice = selected
-                tts.setSpeechRate(.9f)
-                tts.setPitch(1.12f)
+                tts.setSpeechRate(1.0f)
+                tts.setPitch(1.24f)
                 ready = true
                 queuedLine?.let { speak(it) }
                 queuedLine = null
@@ -101,6 +119,8 @@ private class TeacherVoice(context: android.content.Context) {
 private data class GameCard(val title: String, val subtitle: String, val emoji: String, val tint: Color, val id: String)
 private data class ProduceItem(val name: String, val isFruit: Boolean, val image: Int, val hint: String)
 private data class PictureItem(val name: String, val image: Int)
+private data class PuzzleItem(val name: String, val image: Int)
+private data class LineDrag(val side: Int, val index: Int, val anchor: Offset, val current: Offset)
 
 private val produce = listOf(
     ProduceItem("banana", true, R.drawable.banana, "It is a long, yellow fruit."),
@@ -123,6 +143,27 @@ private val matchPictures = listOf(
 )
 private val rightOrder = listOf(3, 5, 0, 4, 2, 1)
 private val lineColors = listOf(Coral, Blue, Green, Lavender, Color(0xFFE0A640), Color(0xFF65A89B))
+private val shapeObjects = listOf(
+    PuzzleItem("egg", R.drawable.shape_egg),
+    PuzzleItem("soccer ball", R.drawable.shape_ball),
+    PuzzleItem("traffic cone", R.drawable.shape_cone),
+    PuzzleItem("coin", R.drawable.shape_coin),
+    PuzzleItem("cube", R.drawable.shape_cube),
+    PuzzleItem("triangle roof", R.drawable.shape_triangle_roof)
+)
+private val shapeNames = listOf("Oval", "Sphere", "Cone", "Circle", "Cube", "Triangle")
+
+private fun playMunchSound(context: android.content.Context) {
+    val player = MediaPlayer.create(context.applicationContext, R.raw.munch) ?: return
+    player.setVolume(.72f, .72f)
+    player.setOnCompletionListener { it.release() }
+    player.start()
+}
+
+private fun localBounds(coordinates: LayoutCoordinates, boardOrigin: Offset): Rect {
+    val root = coordinates.boundsInRoot()
+    return Rect(root.left - boardOrigin.x, root.top - boardOrigin.y, root.right - boardOrigin.x, root.bottom - boardOrigin.y)
+}
 
 @Composable
 fun LittleLearnerApp() {
@@ -150,7 +191,7 @@ private fun HomeScreen(onPlay: (String) -> Unit, teacher: (String) -> Unit) {
     val games = listOf(
         GameCard("Colours", "Find a colour", "🎨", Color(0xFFFFE7DF), "colours"),
         GameCard("Counting", "Count 1 to 5", "⭐", Color(0xFFFFF0C9), "counting"),
-        GameCard("Shapes", "Spot a shape", "🔺", Color(0xFFE5F1E0), "shapes"),
+        GameCard("Shapes", "Drag each object to its shape", "🔺", Color(0xFFE5F1E0), "shapes"),
         GameCard("Animals", "Who says moo?", "🐱", Color(0xFFE4F1F6), "animals"),
         GameCard("Fruits & Veg", "Find it for the cow", "🍎", Color(0xFFECE5F5), "produce"),
         GameCard("Match", "Match the pictures", "🧩", Color(0xFFFFEAC4), "match")
@@ -226,7 +267,25 @@ private fun GameScreen(
     content: @Composable ColumnScope.() -> Unit
 ) {
     LaunchedEffect(prompt) { teacher(prompt) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    var interactionVersion by remember { mutableIntStateOf(0) }
+    LaunchedEffect(prompt, interactionVersion) {
+        delay(10_000)
+        while (true) {
+            teacher(prompt)
+            delay(10_000)
+        }
+    }
+    Column(
+        Modifier.fillMaxSize()
+            .pointerInput(prompt) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    interactionVersion++
+                }
+            }
+            .verticalScroll(rememberScrollState()).padding(18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("‹", fontSize = 36.sp, color = Ink, modifier = Modifier.clickable(onClick = onBack).padding(horizontal = 9.dp))
             Text(title, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
@@ -326,41 +385,147 @@ private fun CountingGame(onBack: () -> Unit, teacher: (String) -> Unit) {
 
 @Composable
 private fun ShapeGame(onBack: () -> Unit, teacher: (String) -> Unit) {
-    val names = listOf("circle", "square", "triangle")
-    val symbols = listOf("●", "■", "▲")
-    val colors = listOf(Blue, Green, Coral)
-    var round by remember { mutableIntStateOf(0) }
-    var result by remember { mutableStateOf<Boolean?>(null) }
+    val matched = remember { mutableStateMapOf<Int, Int>() }
     var mistakes by remember { mutableIntStateOf(0) }
     var hint by remember { mutableStateOf(false) }
-    val target = round % names.size
-    GameScreen("Shapes", "Can you match the shapes? Find the ${names[target]}!", onBack, teacher) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            symbols.forEachIndexed { index, symbol ->
-                Box(Modifier.size(88.dp).background(Color.White, RoundedCornerShape(24.dp))
-                    .clickable(enabled = result != true) {
-                        if (index == target) { result = true; mistakes = 0; hint = false; teacher(PRAISE) }
-                        else {
-                            result = false
-                            mistakes++
-                            teacher(if (mistakes == 3) "$TRY_AGAIN Hint: look for the ${names[target]} with ${colors[target].friendlyColorName()}." else TRY_AGAIN)
-                            if (mistakes == 3) hint = true
+    var message by remember { mutableStateOf("") }
+    var drag by remember { mutableStateOf<LineDrag?>(null) }
+    var boardOrigin by remember { mutableStateOf(Offset.Zero) }
+    val objectRects = remember { mutableStateMapOf<Int, Rect>() }
+    val shapeRects = remember { mutableStateMapOf<Int, Rect>() }
+    val completed = matched.size == shapeObjects.size
+    GameScreen("Shapes", "Can you match the shapes? Drag each object to its shape.", onBack, teacher, "Drag each object onto its shape") {
+        BoxWithConstraints(
+            Modifier.fillMaxWidth().height(516.dp).onGloballyPositioned { boardOrigin = it.positionInRoot() }
+        ) {
+            Column {
+                shapeObjects.forEachIndexed { index, item ->
+                    Row(Modifier.fillMaxWidth().height(86.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { objectRects[index] = localBounds(it, boardOrigin) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(Modifier.widthIn(max = 126.dp).fillMaxHeight().background(Color.White, RoundedCornerShape(19.dp)).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                Image(painterResource(item.image), contentDescription = item.name, modifier = Modifier.size(58.dp), contentScale = ContentScale.Fit)
+                                Text(item.name, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 1)
+                            }
                         }
-                    }, contentAlignment = Alignment.Center) { Text(symbol, fontSize = 60.sp, color = colors[index]) }
+                        Box(
+                            Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { shapeRects[index] = localBounds(it, boardOrigin) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(Modifier.widthIn(max = 126.dp).fillMaxHeight().background(Color(0xFFEAF4E7), RoundedCornerShape(19.dp)).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                ShapeGlyph(shapeNames[index], Modifier.size(52.dp))
+                                Text(shapeNames[index], fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Ink)
+                            }
+                        }
+                    }
+                }
+            }
+            Canvas(Modifier.fillMaxSize().zIndex(2f).pointerInput(matched.size, mistakes, boardOrigin) {
+                detectDragGestures(
+                    onDragStart = { point ->
+                        val left = objectRects.entries.firstOrNull { it.value.contains(point) && it.key !in matched.keys }
+                        val right = shapeRects.entries.firstOrNull { it.value.contains(point) && it.key !in matched.values }
+                        if (left != null) {
+                            val r = left.value
+                            drag = LineDrag(0, left.key, Offset(r.center.x + 34.dp.toPx(), r.center.y), point)
+                        } else if (right != null) {
+                            val r = right.value
+                            drag = LineDrag(1, right.key, Offset(r.center.x - 34.dp.toPx(), r.center.y), point)
+                        }
+                    },
+                    onDrag = { change, delta ->
+                        drag = drag?.let { it.copy(current = it.current + delta) }
+                        change.consume()
+                    },
+                    onDragEnd = {
+                        val path = drag
+                        if (path != null) {
+                            val dropRects = if (path.side == 0) shapeRects else objectRects
+                            val target = dropRects.entries.firstOrNull { it.value.contains(path.current) }?.key
+                            val objectIndex = if (path.side == 0) path.index else target
+                            val shapeIndex = if (path.side == 0) target else path.index
+                            if (objectIndex != null && shapeIndex != null && objectIndex == shapeIndex) {
+                                matched[objectIndex] = shapeIndex
+                                mistakes = 0
+                                hint = false
+                                message = if (matched.size == shapeObjects.size) "$PRAISE All six matched!" else PRAISE
+                                teacher(message)
+                            } else {
+                                mistakes++
+                                val clue = if (path.side == 0) "Try the ${shapeNames[path.index].lowercase()} shape." else "Try the ${shapeObjects[path.index].name}."
+                                message = if (mistakes >= 3) "$TRY_AGAIN Hint: $clue" else TRY_AGAIN
+                                if (mistakes >= 3) hint = true
+                                teacher(message)
+                            }
+                        }
+                        drag = null
+                    },
+                    onDragCancel = { drag = null }
+                )
+            }) {
+                matched.forEach { (objectIndex, shapeIndex) ->
+                    val left = objectRects[objectIndex] ?: return@forEach
+                    val right = shapeRects[shapeIndex] ?: return@forEach
+                    val start = Offset(left.center.x + 34.dp.toPx(), left.center.y)
+                    val end = Offset(right.center.x - 34.dp.toPx(), right.center.y)
+                    drawLine(lineColors[objectIndex], start, end, strokeWidth = 5.dp.toPx(), cap = StrokeCap.Round)
+                    drawCircle(lineColors[objectIndex], radius = 6.dp.toPx(), center = start)
+                    drawCircle(lineColors[objectIndex], radius = 6.dp.toPx(), center = end)
+                }
+                drag?.let { path ->
+                    drawLine(Color(0xFF7B6AA8), path.anchor, path.current, strokeWidth = 5.dp.toPx(), cap = StrokeCap.Round)
+                    drawCircle(Color(0xFF7B6AA8), radius = 6.dp.toPx(), center = path.current)
+                }
             }
         }
-        Spacer(Modifier.height(25.dp))
-        val shapeHint = "Look for the ${names[target]} with ${colors[target].friendlyColorName()}."
-        result?.let { AnswerFeedback(if (it) PRAISE else TRY_AGAIN, it, if (hint) shapeHint else null) }
-        if (result == true) { Spacer(Modifier.height(14.dp)); NextButton("Find another shape") { round++; result = null } }
+        if (message.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            AnswerFeedback(message, correct = message.contains("Very good"), hint = if (hint) message.substringAfter("Hint: ", "") else null)
+        }
+        if (completed) {
+            Spacer(Modifier.height(8.dp))
+            NextButton("Play again") { matched.clear(); mistakes = 0; hint = false; message = "" }
+        }
     }
 }
 
-private fun Color.friendlyColorName(): String = when (this) {
-    Blue -> "blue"
-    Green -> "green"
-    Coral -> "red"
-    else -> "bright colours"
+@Composable
+private fun ShapeGlyph(name: String, modifier: Modifier = Modifier) {
+    val color = when (name) {
+        "Oval" -> Green
+        "Sphere" -> Coral
+        "Cone" -> Coral
+        "Circle" -> Yellow
+        "Cube" -> Blue
+        else -> Lavender
+    }
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val center = Offset(w / 2f, h / 2f)
+        when (name) {
+            "Oval" -> drawOval(color, topLeft = Offset(w * .12f, h * .22f), size = androidx.compose.ui.geometry.Size(w * .76f, h * .56f))
+            "Sphere" -> drawCircle(Brush.radialGradient(listOf(Color.White, Coral, Color(0xFFB74F43)), center = Offset(w * .34f, h * .3f), radius = w * .85f), radius = w * .36f, center = center)
+            "Cone" -> {
+                val p = Path().apply { moveTo(w * .5f, h * .1f); lineTo(w * .88f, h * .86f); lineTo(w * .12f, h * .86f); close() }
+                drawPath(p, color)
+                drawLine(Color.White, Offset(w * .29f, h * .57f), Offset(w * .71f, h * .57f), strokeWidth = h * .1f)
+            }
+            "Circle" -> drawCircle(color, radius = w * .34f, center = center)
+            "Cube" -> {
+                val top = Path().apply { moveTo(w*.5f,h*.12f); lineTo(w*.88f,h*.32f); lineTo(w*.5f,h*.52f); lineTo(w*.12f,h*.32f); close() }
+                val left = Path().apply { moveTo(w*.12f,h*.32f); lineTo(w*.5f,h*.52f); lineTo(w*.5f,h*.91f); lineTo(w*.12f,h*.71f); close() }
+                val right = Path().apply { moveTo(w*.5f,h*.52f); lineTo(w*.88f,h*.32f); lineTo(w*.88f,h*.71f); lineTo(w*.5f,h*.91f); close() }
+                drawPath(left, Color(0xFF5B92B4)); drawPath(right, Color(0xFF397494)); drawPath(top, Color(0xFF99CCE2))
+            }
+            else -> {
+                val p = Path().apply { moveTo(w*.5f,h*.12f); lineTo(w*.9f,h*.84f); lineTo(w*.1f,h*.84f); close() }
+                drawPath(p, color)
+            }
+        }
+    }
 }
 
 @Composable
@@ -401,137 +566,208 @@ private fun AnimalGame(onBack: () -> Unit, teacher: (String) -> Unit) {
 
 @Composable
 private fun ProduceGame(onBack: () -> Unit, teacher: (String) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
     var index by remember { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<String?>(null) }
     var result by remember { mutableStateOf<Boolean?>(null) }
     var mistakes by remember { mutableIntStateOf(0) }
     var hint by remember { mutableStateOf(false) }
+    var boardOrigin by remember { mutableStateOf(Offset.Zero) }
+    var cowMouth by remember { mutableStateOf<Offset?>(null) }
+    val objectCenters = remember { mutableStateMapOf<String, Offset>() }
+    val flightX = remember { Animatable(0f) }
+    val flightY = remember { Animatable(0f) }
+    var flying by remember { mutableStateOf(false) }
+    var flyingItem by remember { mutableStateOf<ProduceItem?>(null) }
     val target = produce[index % produce.size]
     val isEating = result == true
-    LaunchedEffect(result) {
-        if (result == true) {
-            delay(900)
-            index = (index + 1) % produce.size
-            selected = null
-            result = null
-            mistakes = 0
-            hint = false
-        }
-    }
     GameScreen("Fruits & Veg", "Can you find the ${target.name}?", onBack, teacher, "Tap the picture the teacher names") {
-        Row(Modifier.fillMaxWidth().height(94.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (isEating) "Munch, munch!" else "Help me find it!", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Green, modifier = Modifier.weight(1f))
-            Image(painterResource(R.drawable.cow), contentDescription = "Cow", modifier = Modifier.size(100.dp).scale(if (isEating) 1.1f else 1f), contentScale = ContentScale.Fit)
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            produce.chunked(2).forEach { rowItems ->
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    rowItems.forEach { item ->
-                        Box(Modifier.weight(1f).height(91.dp).background(Color.White, RoundedCornerShape(20.dp))
-                            .clickable(enabled = result != true) {
-                                selected = item.name
-                                if (item.name == target.name) {
-                                    result = true
-                                    mistakes = 0
-                                    hint = false
-                                    teacher(PRAISE)
-                                } else {
-                                    result = false
-                                    mistakes++
-                                    teacher(if (mistakes == 3) "$TRY_AGAIN Hint: ${target.hint}" else TRY_AGAIN)
-                                    if (mistakes == 3) hint = true
-                                }
-                            }, contentAlignment = Alignment.Center) {
-                            val itemScale by animateFloatAsState(
-                                targetValue = if (selected == item.name && isEating) 0f else 1f,
-                                animationSpec = tween(700),
-                                label = "eat-${item.name}"
-                            )
-                            Image(painterResource(item.image), contentDescription = item.name, modifier = Modifier.fillMaxSize().padding(5.dp).scale(itemScale).alpha(itemScale), contentScale = ContentScale.Fit)
+        BoxWithConstraints(Modifier.fillMaxWidth().height(590.dp).onGloballyPositioned { boardOrigin = it.positionInRoot() }) {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Row(Modifier.fillMaxWidth().height(125.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (isEating) "Munch, munch!" else "Help me find it!", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Green, modifier = Modifier.weight(1f))
+                    Box(
+                        Modifier.width(126.dp).fillMaxHeight().onGloballyPositioned {
+                            val box = localBounds(it, boardOrigin)
+                            cowMouth = Offset(box.center.x, box.top + box.height * .36f)
+                        },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val cowScale by animateFloatAsState(if (isEating) 1.1f else 1f, tween(250), label = "cow-munch")
+                        Image(painterResource(R.drawable.cow), contentDescription = "Cow", modifier = Modifier.size(120.dp).scale(cowScale), contentScale = ContentScale.Fit)
+                        if (isEating) Text("😋", fontSize = 25.sp, modifier = Modifier.align(Alignment.TopEnd))
+                    }
+                }
+                produce.chunked(2).forEach { rowItems ->
+                    Row(Modifier.fillMaxWidth().height(103.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        rowItems.forEach { item ->
+                            Box(
+                                Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { objectCenters[item.name] = localBounds(it, boardOrigin).center }
+                                    .background(Color.White, RoundedCornerShape(20.dp))
+                                    .clickable(enabled = result != true) {
+                                        selected = item.name
+                                        if (item.name == target.name) {
+                                            result = true
+                                            mistakes = 0
+                                            hint = false
+                                            teacher(PRAISE)
+                                            val from = objectCenters[item.name]
+                                            val to = cowMouth
+                                            scope.launch {
+                                                if (from != null && to != null) {
+                                                    flightX.snapTo(from.x)
+                                                    flightY.snapTo(from.y)
+                                                    flyingItem = item
+                                                    flying = true
+                                                    coroutineScope {
+                                                        launch { flightX.animateTo(to.x, tween(900, easing = FastOutSlowInEasing)) }
+                                                        launch { flightY.animateTo(to.y, tween(900, easing = FastOutSlowInEasing)) }
+                                                    }
+                                                }
+                                                playMunchSound(context)
+                                                delay(550)
+                                                flying = false
+                                                flyingItem = null
+                                                index = (index + 1) % produce.size
+                                                selected = null
+                                                result = null
+                                                mistakes = 0
+                                                hint = false
+                                            }
+                                        } else {
+                                            result = false
+                                            mistakes++
+                                            teacher(if (mistakes == 3) "$TRY_AGAIN Hint: ${target.hint}" else TRY_AGAIN)
+                                            if (mistakes == 3) hint = true
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val itemScale by animateFloatAsState(
+                                    targetValue = if (selected == item.name && flying) 0f else 1f,
+                                    animationSpec = tween(250),
+                                    label = "eat-${item.name}"
+                                )
+                                Image(painterResource(item.image), contentDescription = item.name, modifier = Modifier.fillMaxSize().padding(4.dp).scale(itemScale).alpha(itemScale), contentScale = ContentScale.Fit)
+                            }
                         }
                     }
                 }
             }
+            if (flying && flyingItem != null) {
+                Image(
+                    painterResource(flyingItem!!.image),
+                    contentDescription = "Food flying to the cow",
+                    modifier = Modifier.offset {
+                        val half = 42.dp.roundToPx()
+                        androidx.compose.ui.unit.IntOffset(flightX.value.roundToInt() - half, flightY.value.roundToInt() - half)
+                    }.size(84.dp).zIndex(4f),
+                    contentScale = ContentScale.Fit
+                )
+            }
         }
         Spacer(Modifier.height(15.dp))
-        result?.let { if (!it) AnswerFeedback(TRY_AGAIN, false, if (hint) target.hint else null) else Text("Yum! 🐮⭐", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Green) }
+        result?.let { if (!it) AnswerFeedback(TRY_AGAIN, false, if (hint) target.hint else null) else Text("Yum! Munch, munch! 🐮⭐", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Green) }
     }
 }
 
 @Composable
 private fun MatchGame(onBack: () -> Unit, teacher: (String) -> Unit) {
     val matched = remember { mutableStateMapOf<Int, Int>() }
-    var selectedLeft by remember { mutableIntStateOf(-1) }
     var mistakes by remember { mutableIntStateOf(0) }
     var hint by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
+    var drag by remember { mutableStateOf<LineDrag?>(null) }
+    var boardOrigin by remember { mutableStateOf(Offset.Zero) }
+    val leftRects = remember { mutableStateMapOf<Int, Rect>() }
+    val rightRects = remember { mutableStateMapOf<Int, Rect>() }
     val completed = matched.size == matchPictures.size
 
-    GameScreen("Match", "Can you match the shapes?", onBack, teacher, "Tap a picture on each side") {
-        BoxWithConstraints(Modifier.fillMaxWidth().height(395.dp)) {
-            val boardWidth = maxWidth
-            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                matchPictures.forEachIndexed { leftIndex, item ->
-                    Row(Modifier.fillMaxWidth().height(60.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f).fillMaxHeight().clickable(enabled = leftIndex !in matched.keys) {
-                            selectedLeft = leftIndex
-                            message = "Now find the same picture."
-                        }, contentAlignment = Alignment.CenterStart) {
-                            MatchPicture(item, selected = selectedLeft == leftIndex, completed = leftIndex in matched.keys)
+    GameScreen("Match", "Can you match the pictures?", onBack, teacher, "Drag a line from one picture to its match") {
+        BoxWithConstraints(Modifier.fillMaxWidth().height(528.dp).onGloballyPositioned { boardOrigin = it.positionInRoot() }) {
+            Column {
+                matchPictures.forEachIndexed { rowIndex, item ->
+                    Row(Modifier.fillMaxWidth().height(88.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { leftRects[rowIndex] = localBounds(it, boardOrigin) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            MatchPicture(item, completed = rowIndex in matched.keys)
                         }
-                        Box(Modifier.weight(1f).fillMaxHeight().clickable(enabled = leftIndex !in matched.values) {
-                            if (selectedLeft >= 0 && selectedLeft !in matched.keys) {
-                                if (rightOrder[leftIndex] == selectedLeft) {
-                                    matched[selectedLeft] = leftIndex
-                                    selectedLeft = -1
-                                    mistakes = 0
-                                    hint = false
-                                    message = if (matched.size == matchPictures.size) "You matched them all! 🌟" else PRAISE
-                                    teacher(PRAISE)
-                                } else {
-                                    mistakes++
-                                    message = TRY_AGAIN
-                                    if (mistakes == 3) {
-                                        hint = true
-                                        message = "$TRY_AGAIN Look for the same picture."
-                                        teacher("$TRY_AGAIN Hint: look for the same picture.")
-                                    } else teacher(TRY_AGAIN)
-                                    selectedLeft = -1
-                                }
-                            } else {
-                                message = "Pick a picture on the left first."
-                            }
-                        }, contentAlignment = Alignment.CenterEnd) {
-                            MatchPicture(matchPictures[rightOrder[leftIndex]], selected = false, completed = rightOrder[leftIndex] in matched.keys)
+                        Box(
+                            Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { rightRects[rowIndex] = localBounds(it, boardOrigin) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            MatchPicture(matchPictures[rightOrder[rowIndex]], completed = rightOrder[rowIndex] in matched.keys)
                         }
                     }
                 }
             }
-            Canvas(Modifier.fillMaxSize().zIndex(2f)) {
-                val rowHeight = 67.dp.toPx()
-                val startX = 48.dp.toPx()
-                val endX = boardWidth.toPx() - startX
+            Canvas(Modifier.fillMaxSize().zIndex(2f).pointerInput(matched.size, mistakes, boardOrigin) {
+                detectDragGestures(
+                    onDragStart = { point ->
+                        val left = leftRects.entries.firstOrNull { it.value.contains(point) && it.key !in matched.keys }
+                        val right = rightRects.entries.firstOrNull { it.value.contains(point) && rightOrder[it.key] !in matched.keys }
+                        if (left != null) {
+                            drag = LineDrag(0, left.key, Offset(left.value.right - 24.dp.toPx(), left.value.center.y), point)
+                        } else if (right != null) {
+                            drag = LineDrag(1, right.key, Offset(right.value.left + 24.dp.toPx(), right.value.center.y), point)
+                        }
+                    },
+                    onDrag = { change, delta ->
+                        drag = drag?.let { it.copy(current = it.current + delta) }
+                        change.consume()
+                    },
+                    onDragEnd = {
+                        val path = drag
+                        if (path != null) {
+                            val otherRects = if (path.side == 0) rightRects else leftRects
+                            val target = otherRects.entries.firstOrNull { it.value.contains(path.current) }?.key
+                            val objectIndex = if (path.side == 0) path.index else rightOrder[path.index]
+                            val rightIndex = if (path.side == 0) target else path.index
+                            val matchIsCorrect = if (path.side == 0) target?.let { rightOrder[it] == path.index } == true
+                                else target == rightOrder[path.index]
+                            if (objectIndex != null && rightIndex != null && matchIsCorrect) {
+                                matched[objectIndex] = rightIndex
+                                mistakes = 0
+                                hint = false
+                                message = if (matched.size == matchPictures.size) "$PRAISE All six matched!" else PRAISE
+                                teacher(message)
+                            } else {
+                                mistakes++
+                                message = if (mistakes >= 3) "$TRY_AGAIN Hint: drag the line to the same picture." else TRY_AGAIN
+                                if (mistakes >= 3) hint = true
+                                teacher(message)
+                            }
+                        }
+                        drag = null
+                    },
+                    onDragCancel = { drag = null }
+                )
+            }) {
                 matched.forEach { (leftIndex, rightIndex) ->
-                    drawLine(
-                        color = lineColors[leftIndex],
-                        start = androidx.compose.ui.geometry.Offset(startX, leftIndex * rowHeight + 30.dp.toPx()),
-                        end = androidx.compose.ui.geometry.Offset(endX, rightIndex * rowHeight + 30.dp.toPx()),
-                        strokeWidth = 4.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
+                    val left = leftRects[leftIndex] ?: return@forEach
+                    val right = rightRects[rightIndex] ?: return@forEach
+                    val start = Offset(left.right - 24.dp.toPx(), left.center.y)
+                    val end = Offset(right.left + 24.dp.toPx(), right.center.y)
+                    drawLine(lineColors[leftIndex], start, end, strokeWidth = 6.dp.toPx(), cap = StrokeCap.Round)
+                    drawCircle(lineColors[leftIndex], radius = 7.dp.toPx(), center = start)
+                    drawCircle(lineColors[leftIndex], radius = 7.dp.toPx(), center = end)
+                }
+                drag?.let { path ->
+                    drawLine(Color(0xFF7363A3), path.anchor, path.current, strokeWidth = 6.dp.toPx(), cap = StrokeCap.Round)
+                    drawCircle(Color(0xFF7363A3), radius = 7.dp.toPx(), center = path.current)
                 }
             }
         }
-        Spacer(Modifier.height(12.dp))
-        Text("LEFT                         RIGHT", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Ink.copy(alpha = .48f))
+        Spacer(Modifier.height(8.dp))
         if (message.isNotEmpty()) {
-            Spacer(Modifier.height(6.dp))
             AnswerFeedback(message, correct = message.contains("Very good") || completed, hint = if (hint) "Look for the same picture." else null)
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
         if (completed) NextButton("Play again") {
             matched.clear()
-            selectedLeft = -1
             mistakes = 0
             hint = false
             message = ""
@@ -540,15 +776,16 @@ private fun MatchGame(onBack: () -> Unit, teacher: (String) -> Unit) {
 }
 
 @Composable
-private fun MatchPicture(item: PictureItem, selected: Boolean, completed: Boolean) {
-    Row(
-        Modifier.widthIn(max = 112.dp).height(54.dp).background(
-            color = when { completed -> Color(0xFFE4F1E6); selected -> Color(0xFFFFE8A9); else -> Color.White },
-            shape = RoundedCornerShape(17.dp)
-        ).padding(horizontal = 5.dp, vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically
+private fun MatchPicture(item: PictureItem, completed: Boolean) {
+    Column(
+        Modifier.widthIn(max = 142.dp).fillMaxHeight().background(
+            color = if (completed) Color(0xFFE4F1E6) else Color.White,
+            shape = RoundedCornerShape(18.dp)
+        ).padding(3.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Image(painterResource(item.image), contentDescription = item.name, modifier = Modifier.size(45.dp), contentScale = ContentScale.Fit)
-        Text(item.name, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 1)
+        Image(painterResource(item.image), contentDescription = item.name, modifier = Modifier.size(68.dp), contentScale = ContentScale.Fit)
+        Text(item.name, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 1)
     }
 }
