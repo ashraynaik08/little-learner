@@ -4,6 +4,9 @@ import android.os.Bundle
 import android.media.MediaPlayer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice
+import android.speech.tts.UtteranceProgressListener
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.Animatable
@@ -80,7 +83,8 @@ class MainActivity : ComponentActivity() {
 private class TeacherVoice(context: android.content.Context) {
     private var engine: TextToSpeech? = null
     private var ready = false
-    private var queuedLine: String? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val queuedLines = mutableListOf<Pair<String, () -> Unit>>()
 
     init {
         engine = TextToSpeech(context.applicationContext) { status ->
@@ -98,18 +102,27 @@ private class TeacherVoice(context: android.content.Context) {
                 tts.setSpeechRate(1.0f)
                 tts.setPitch(1.24f)
                 ready = true
-                queuedLine?.let { speak(it) }
-                queuedLine = null
+                tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) = Unit
+                    override fun onDone(utteranceId: String?) { utteranceId?.let { callbacks.remove(it) }?.let { mainHandler.post(it) } }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) { utteranceId?.let { callbacks.remove(it) }?.let { mainHandler.post(it) } }
+                })
+                queuedLines.toList().also { queuedLines.clear() }.forEach { (line, done) -> speak(line, done) }
             }
         }
     }
 
-    fun speak(line: String) {
+    private val callbacks = mutableMapOf<String, () -> Unit>()
+
+    fun speak(line: String, onDone: () -> Unit = {}) {
         if (!ready) {
-            queuedLine = line
+            queuedLines.add(line to onDone)
             return
         }
-        engine?.speak(line, TextToSpeech.QUEUE_FLUSH, null, "teacher-${System.nanoTime()}")
+        val id = "teacher-${System.nanoTime()}"
+        callbacks[id] = onDone
+        engine?.speak(line, TextToSpeech.QUEUE_ADD, null, id)
     }
 
     fun shutdown() {
@@ -327,6 +340,9 @@ fun LittleLearnerApp() {
     val speak: (String) -> Unit = remember(childName) {
         { line -> teacher.speak(personalizedTeacherLine(line, childName)) }
     }
+    val speakWithDone: (String, () -> Unit) -> Unit = remember(childName) {
+        { line, done -> teacher.speak(personalizedTeacherLine(line, childName), done) }
+    }
     MaterialTheme(colorScheme = lightColorScheme(primary = Coral, background = Cream, surface = Cream)) {
         Surface(Modifier.fillMaxSize(), color = Cream) {
             if (!nameReady || editingName) {
@@ -342,13 +358,13 @@ fun LittleLearnerApp() {
                     }
                 )
             } else when (game) {
-                "colours" -> ColourGame(onBack = { game = null }, teacher = speak)
+                "colours" -> ColourGame(onBack = { game = null }, teacher = speak, teacherWithDone = speakWithDone)
                 "counting" -> CountingGame(onBack = { game = null }, teacher = speak)
                 "shapes" -> ShapeGame(onBack = { game = null }, teacher = speak)
                 "animals" -> AnimalGame(onBack = { game = null }, teacher = speak)
                 "produce" -> ProduceGame(onBack = { game = null }, teacher = speak)
                 "match" -> MatchGame(onBack = { game = null }, teacher = speak)
-                "writing" -> WritingGame(onBack = { game = null }, childName = childName, teacher = speak)
+                "writing" -> WritingGame(onBack = { game = null }, childName = childName, teacher = speak, teacherWithDone = speakWithDone)
                 else -> HomeScreen(
                     childName = childName,
                     onPlay = { game = it },
@@ -669,7 +685,7 @@ private fun MatchTile(item: ImageMatchItem, completed: Boolean, onImagePositione
 }
 
 @Composable
-private fun ColourGame(onBack: () -> Unit, teacher: (String) -> Unit) {
+private fun ColourGame(onBack: () -> Unit, teacher: (String) -> Unit, teacherWithDone: (String, () -> Unit) -> Unit) {
     var page by remember { mutableIntStateOf(0) }
     if (page == 2) {
         ImageLineMatchGame(
@@ -678,24 +694,21 @@ private fun ColourGame(onBack: () -> Unit, teacher: (String) -> Unit) {
             hint = "look for a picture with the same colour"
         )
     } else {
-        ColourFindPage(page, onPageChange = { page = it }, onBack = onBack, teacher = teacher)
+        ColourFindPage(page, onPageChange = { page = it }, onBack = onBack, teacher = teacher, teacherWithDone = teacherWithDone)
     }
 }
 
 @Composable
-private fun ColourFindPage(page: Int, onPageChange: (Int) -> Unit, onBack: () -> Unit, teacher: (String) -> Unit) {
-    var targetIndex by remember { mutableIntStateOf((0..5).random()) }
-    var result by remember { mutableStateOf<Boolean?>(null) }
-    var mistakes by remember { mutableIntStateOf(0) }
-    var hint by remember { mutableStateOf(false) }
-    val items = colourPages[page]
+private fun ColourFindPage(page: Int, onPageChange: (Int) -> Unit, onBack: () -> Unit, teacher: (String) -> Unit, teacherWithDone: (String, () -> Unit) -> Unit) {
+    val items = remember(page) { colourPages[page].shuffled() }
+    var targetIndex by remember(page) { mutableIntStateOf((0..5).random()) }
+    var result by remember(page) { mutableStateOf<Boolean?>(null) }
+    var locked by remember(page) { mutableStateOf(false) }
+    var mistakes by remember(page) { mutableIntStateOf(0) }
+    var hint by remember(page) { mutableStateOf(false) }
     val target = items[targetIndex]
     fun resetForPage(newPage: Int) {
         onPageChange(newPage)
-        targetIndex = (0..5).random()
-        result = null
-        mistakes = 0
-        hint = false
     }
     GameScreen("Colours", "Can you find something ${target.colour}?", onBack, teacher, "Choose the picture with that colour") {
         PageNavigation(page, 3, ::resetForPage)
@@ -704,17 +717,28 @@ private fun ColourFindPage(page: Int, onPageChange: (Int) -> Unit, onBack: () ->
                 rowItems.forEach { item ->
                     Column(
                         Modifier.weight(1f).fillMaxHeight().background(Color.White, RoundedCornerShape(20.dp))
-                            .clickable(enabled = result != true) {
+                            .clickable(enabled = !locked) {
                                 if (item == target) {
+                                    locked = true
                                     result = true
                                     mistakes = 0
                                     hint = false
-                                    teacher(PRAISE)
+                                    teacherWithDone(PRAISE) {
+                                        targetIndex = ((targetIndex + (1..5).random()) % items.size)
+                                        result = null
+                                        hint = false
+                                        locked = false
+                                    }
                                 } else {
+                                    if (locked) return@clickable
+                                    locked = true
                                     result = false
                                     mistakes++
                                     if (mistakes >= 3) hint = true
-                                    teacher(if (mistakes >= 3) "$TRY_AGAIN Hint: look for the ${target.colour} ${target.objectName}." else TRY_AGAIN)
+                                    teacherWithDone(if (mistakes >= 3) "$TRY_AGAIN Hint: look for the ${target.colour} ${target.objectName}." else TRY_AGAIN) {
+                                        result = null
+                                        locked = false
+                                    }
                                 }
                             }.padding(7.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -729,15 +753,6 @@ private fun ColourFindPage(page: Int, onPageChange: (Int) -> Unit, onBack: () ->
         Spacer(Modifier.height(8.dp))
         result?.let {
             AnswerFeedback(if (it) PRAISE else TRY_AGAIN, it, if (hint) "Look for the ${target.colour} ${target.objectName}." else null)
-        }
-        if (result == true) {
-            Spacer(Modifier.height(8.dp))
-            NextButton("Find another colour") {
-                targetIndex = (targetIndex + (1..5).random()) % items.size
-                result = null
-                mistakes = 0
-                hint = false
-            }
         }
     }
 }
@@ -755,32 +770,25 @@ private fun CountingGame(onBack: () -> Unit, teacher: (String) -> Unit) {
 @Composable
 private fun ShapeGame(onBack: () -> Unit, teacher: (String) -> Unit) {
     var page by remember { mutableIntStateOf(0) }
-    val matched = remember { mutableStateMapOf<Int, Int>() }
-    var orders by remember { mutableStateOf(randomizedOrders(6)) }
+    val currentPage = shapePages[page]
+    val matched = remember(page) { mutableStateMapOf<Int, Int>() }
+    var orders by remember(page) { mutableStateOf(randomizedOrders(currentPage.objects.size)) }
     val objectOrder = orders.first
     val shapeOrder = orders.second
-    val currentPage = shapePages[page]
-    var mistakes by remember { mutableIntStateOf(0) }
-    var hint by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf("") }
-    var drag by remember { mutableStateOf<LineDrag?>(null) }
-    var boardOrigin by remember { mutableStateOf(Offset.Zero) }
-    val objectRects = remember { mutableStateMapOf<Int, Rect>() }
-    val shapeRects = remember { mutableStateMapOf<Int, Rect>() }
-    val objectCenters = remember { mutableStateMapOf<Int, Offset>() }
-    val shapeCenters = remember { mutableStateMapOf<Int, Offset>() }
+    var mistakes by remember(page) { mutableIntStateOf(0) }
+    var hint by remember(page) { mutableStateOf(false) }
+    var message by remember(page) { mutableStateOf("") }
+    var drag by remember(page) { mutableStateOf<LineDrag?>(null) }
+    var boardOrigin by remember(page) { mutableStateOf(Offset.Zero) }
+    val objectRects = remember(page) { mutableStateMapOf<Int, Rect>() }
+    val shapeRects = remember(page) { mutableStateMapOf<Int, Rect>() }
+    val objectCenters = remember(page) { mutableStateMapOf<Int, Offset>() }
+    val shapeCenters = remember(page) { mutableStateMapOf<Int, Offset>() }
     val rowHeight = (516f / shapePages[page].objects.size).dp
     val completed = matched.size == currentPage.objects.size
     fun selectPage(newPage: Int) {
         if (newPage == page) return
         page = newPage
-        matched.clear()
-        orders = randomizedOrders(6)
-        mistakes = 0
-        hint = false
-        message = ""
-        drag = null
-        objectRects.clear(); shapeRects.clear(); objectCenters.clear(); shapeCenters.clear()
     }
     GameScreen("Shapes", "Can you match the shapes? Drag each object to its shape.", onBack, teacher, "Drag each object onto its shape") {
         PageNavigation(page, shapePages.size, ::selectPage)
@@ -879,7 +887,7 @@ private fun ShapeGame(onBack: () -> Unit, teacher: (String) -> Unit) {
         }
         if (completed) {
             Spacer(Modifier.height(8.dp))
-            NextButton("Play again") { matched.clear(); orders = randomizedOrders(6); mistakes = 0; hint = false; message = "" }
+            NextButton("Play again") { matched.clear(); orders = randomizedOrders(currentPage.objects.size); mistakes = 0; hint = false; message = "" }
         }
     }
 }
@@ -1020,7 +1028,7 @@ private fun handwritingMatches(target: String, strokes: List<WritingStroke>): Bo
         }
         val guideCoverage = guideInk.count { nearInk(drawingPixels, it) }.toFloat() / guideInk.size
         val penPrecision = drawingInk.count { nearInk(guidePixels, it) }.toFloat() / drawingInk.size
-        return guideCoverage >= .38f && penPrecision >= .36f
+        return guideCoverage >= .80f && penPrecision >= .80f
     } finally {
         guide.recycle()
         drawing.recycle()
@@ -1028,13 +1036,14 @@ private fun handwritingMatches(target: String, strokes: List<WritingStroke>): Bo
 }
 
 @Composable
-private fun WritingGame(onBack: () -> Unit, childName: String, teacher: (String) -> Unit) {
+private fun WritingGame(onBack: () -> Unit, childName: String, teacher: (String) -> Unit, teacherWithDone: (String, () -> Unit) -> Unit) {
     var targetIndex by remember { mutableIntStateOf((0 until writingTargets.size).random()) }
     val target = writingTargets[targetIndex]
     val prompt = if (target[0].isDigit()) "Can you write the number $target, $childName?" else "Can you write the letter $target, $childName?"
     val strokes = remember { mutableStateListOf<WritingStroke>() }
     var activeStroke by remember { mutableStateOf<List<Offset>?>(null) }
     var result by remember { mutableStateOf<Boolean?>(null) }
+    var checking by remember { mutableStateOf(false) }
     var canvasWidth by remember { mutableFloatStateOf(0f) }
     var canvasHeight by remember { mutableFloatStateOf(0f) }
     GameScreen("Writing", prompt, onBack, teacher, "Use your finger to write on the guide") {
@@ -1043,9 +1052,10 @@ private fun WritingGame(onBack: () -> Unit, childName: String, teacher: (String)
                 Modifier.fillMaxSize().onSizeChanged {
                     canvasWidth = it.width.toFloat()
                     canvasHeight = it.height.toFloat()
-                }.pointerInput(target) {
+                }.pointerInput(target, checking, result) {
                     detectDragGestures(
                         onDragStart = { point ->
+                            if (checking || result == true) return@detectDragGestures
                             result = null
                             activeStroke = listOf(Offset(point.x / size.width, point.y / size.height))
                         },
@@ -1056,6 +1066,27 @@ private fun WritingGame(onBack: () -> Unit, childName: String, teacher: (String)
                         onDragEnd = {
                             activeStroke?.let { strokes.add(WritingStroke(it)) }
                             activeStroke = null
+                            if (!checking && result != true && strokes.isNotEmpty()) {
+                                checking = true
+                                val matched = canvasWidth > 0f && canvasHeight > 0f && handwritingMatches(target, strokes.toList())
+                                result = matched
+                                if (matched) {
+                                    teacherWithDone(PRAISE) {
+                                        targetIndex = (targetIndex + 1) % writingTargets.size
+                                        strokes.clear()
+                                        activeStroke = null
+                                        result = null
+                                        checking = false
+                                    }
+                                } else {
+                                    val attemptSize = strokes.size
+                                    teacherWithDone("This is not $target, $childName. Please try again.") {
+                                        while (strokes.size >= attemptSize) strokes.removeAt(strokes.lastIndex)
+                                        result = null
+                                        checking = false
+                                    }
+                                }
+                            }
                         },
                         onDragCancel = { activeStroke = null }
                     )
@@ -1078,7 +1109,7 @@ private fun WritingGame(onBack: () -> Unit, childName: String, teacher: (String)
                 }
             }
             TextButton(
-                onClick = { strokes.clear(); activeStroke = null; result = null },
+                onClick = { strokes.clear(); activeStroke = null; result = null; checking = false },
                 modifier = Modifier.align(Alignment.TopEnd).padding(5.dp),
                 colors = ButtonDefaults.textButtonColors(contentColor = Ink)
             ) { Text("Clear", fontWeight = FontWeight.Bold) }
@@ -1086,25 +1117,8 @@ private fun WritingGame(onBack: () -> Unit, childName: String, teacher: (String)
         Spacer(Modifier.height(12.dp))
         if (result == true) {
             AnswerFeedback("Very good, $childName. You get a star.", correct = true)
-            Spacer(Modifier.height(10.dp))
-            NextButton("Next letter or number") {
-                targetIndex = (targetIndex + (1 until writingTargets.size).random()) % writingTargets.size
-                strokes.clear()
-                activeStroke = null
-                result = null
-            }
         } else {
             result?.let { AnswerFeedback("This is not $target, $childName. Please try again.", correct = false) }
-            Button(
-                onClick = {
-                    val matched = canvasWidth > 0f && canvasHeight > 0f && handwritingMatches(target, strokes.toList())
-                    result = matched
-                    teacher(if (matched) PRAISE else "This is not $target, $childName. Please try again.")
-                },
-                enabled = strokes.isNotEmpty(),
-                shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Coral)
-            ) { Text("Check my writing", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
         }
     }
 }
