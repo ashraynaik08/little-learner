@@ -35,10 +35,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -50,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
 import kotlinx.coroutines.coroutineScope
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -120,6 +123,11 @@ private data class GameCard(val title: String, val subtitle: String, val emoji: 
 private data class ProduceItem(val name: String, val isFruit: Boolean, val image: Int, val hint: String)
 private data class PictureItem(val name: String, val image: Int)
 private data class PuzzleItem(val name: String, val image: Int)
+private data class ShapePage(val objects: List<PuzzleItem>, val shapes: List<String>)
+private data class ColourItem(val colour: String, val objectName: String, val image: Int)
+private data class ImageMatchItem(val key: String, val label: String, val image: Int)
+private data class ImageMatchPage(val left: List<ImageMatchItem>, val right: List<ImageMatchItem>)
+private data class WritingStroke(val points: List<Offset>)
 private data class LineDrag(val side: Int, val index: Int, val anchor: Offset, val current: Offset)
 
 private val produce = listOf(
@@ -142,15 +150,144 @@ private val matchPictures = listOf(
     PictureItem("Carrot", R.drawable.carrot)
 )
 private val lineColors = listOf(Coral, Blue, Green, Lavender, Color(0xFFE0A640), Color(0xFF65A89B))
-private val shapeObjects = listOf(
-    PuzzleItem("egg", R.drawable.shape_egg),
-    PuzzleItem("soccer ball", R.drawable.shape_ball),
-    PuzzleItem("traffic cone", R.drawable.shape_cone),
-    PuzzleItem("coin", R.drawable.shape_coin),
-    PuzzleItem("cube", R.drawable.shape_cube),
-    PuzzleItem("triangle roof", R.drawable.shape_triangle_roof)
+private val shapePages = listOf(
+    ShapePage(
+        listOf(
+            PuzzleItem("egg", R.drawable.shape_egg),
+            PuzzleItem("soccer ball", R.drawable.shape_ball),
+            PuzzleItem("traffic cone", R.drawable.shape_cone),
+            PuzzleItem("coin", R.drawable.shape_coin),
+            PuzzleItem("cube", R.drawable.shape_cube),
+            PuzzleItem("triangle roof", R.drawable.shape_triangle_roof)
+        ),
+        listOf("Oval", "Sphere", "Cone", "Circle", "Cube", "Triangle")
+    ),
+    ShapePage(
+        listOf(
+            PuzzleItem("croissant", R.drawable.shape_crescent),
+            PuzzleItem("heart balloon", R.drawable.shape_heart),
+            PuzzleItem("diamond", R.drawable.shape_diamond),
+            PuzzleItem("star", R.drawable.shape_star),
+            PuzzleItem("family photo", R.drawable.shape_square),
+            PuzzleItem("door", R.drawable.shape_rectangle)
+        ),
+        listOf("Crescent", "Heart", "Diamond", "Star", "Square", "Rectangle")
+    ),
+    ShapePage(
+        listOf(
+            PuzzleItem("car wheel", R.drawable.shape_matching_wheel),
+            PuzzleItem("watermelon", R.drawable.shape_matching_watermelon),
+            PuzzleItem("chessboard", R.drawable.shape_matching_chessboard),
+            PuzzleItem("starfish", R.drawable.shape_matching_starfish),
+            PuzzleItem("brick", R.drawable.shape_matching_brick)
+        ),
+        listOf("Circle", "Triangle", "Square", "Star", "Rectangle")
+    )
 )
-private val shapeNames = listOf("Oval", "Sphere", "Cone", "Circle", "Cube", "Triangle")
+private val colourPages = listOf(
+    listOf(
+        ColourItem("black", "camera", R.drawable.color_black),
+        ColourItem("blue", "teapot", R.drawable.color_blue),
+        ColourItem("brown", "basket", R.drawable.color_brown),
+        ColourItem("gold", "crown", R.drawable.color_gold),
+        ColourItem("green", "chair", R.drawable.color_green),
+        ColourItem("white", "refrigerator", R.drawable.color_white)
+    ),
+    listOf(
+        ColourItem("pink", "cushions", R.drawable.color_pink),
+        ColourItem("purple", "backpack", R.drawable.color_purple),
+        ColourItem("orange", "airplane", R.drawable.color_orange),
+        ColourItem("yellow", "scarf", R.drawable.color_yellow),
+        ColourItem("gray", "computer mouse", R.drawable.color_grey),
+        ColourItem("red", "telephone", R.drawable.color_red)
+    )
+)
+private val colourPageThree = ImageMatchPage(
+    left = listOf(
+        ImageMatchItem("orange", "Orange crayon", R.drawable.color3_crayon_orange),
+        ImageMatchItem("pink", "Pink crayon", R.drawable.color3_crayon_pink),
+        ImageMatchItem("blue", "Blue crayon", R.drawable.color3_crayon_blue),
+        ImageMatchItem("green", "Green crayon", R.drawable.color3_crayon_green),
+        ImageMatchItem("red", "Red crayon", R.drawable.color3_crayon_red),
+        ImageMatchItem("purple", "Purple crayon", R.drawable.color3_crayon_purple),
+        ImageMatchItem("yellow", "Yellow crayon", R.drawable.color3_crayon_yellow)
+    ),
+    right = listOf(
+        ImageMatchItem("green", "Leaves", R.drawable.color3_leaves),
+        ImageMatchItem("blue", "Water", R.drawable.color3_water),
+        ImageMatchItem("red", "Tomato", R.drawable.color3_tomato),
+        ImageMatchItem("purple", "Grapes", R.drawable.color3_grapes),
+        ImageMatchItem("yellow", "Duckling", R.drawable.color3_duck),
+        ImageMatchItem("orange", "Orange", R.drawable.color3_orange),
+        ImageMatchItem("pink", "Flamingo", R.drawable.color3_flamingo)
+    )
+)
+private val countPages = listOf(
+    ImageMatchPage(
+        left = listOf(
+            ImageMatchItem("1", "One key", R.drawable.count1_key),
+            ImageMatchItem("2", "Two coins", R.drawable.count1_coins),
+            ImageMatchItem("3", "Three cupcakes", R.drawable.count1_cupcakes),
+            ImageMatchItem("4", "Four candles", R.drawable.count1_candles),
+            ImageMatchItem("5", "Five balls", R.drawable.count1_balls)
+        ),
+        right = listOf(1, 2, 3, 4, 5).map { ImageMatchItem("$it", "$it", countDigitAsset(it)) }
+    ),
+    ImageMatchPage(
+        left = listOf(
+            ImageMatchItem("6", "Six clocks", R.drawable.count2_clocks),
+            ImageMatchItem("7", "Seven crayons", R.drawable.count2_crayons),
+            ImageMatchItem("8", "Eight lights", R.drawable.count2_bulbs),
+            ImageMatchItem("9", "Nine sweets", R.drawable.count2_candies),
+            ImageMatchItem("10", "Ten glasses", R.drawable.count2_glasses)
+        ),
+        right = listOf(6, 7, 8, 9, 10).map { ImageMatchItem("$it", "$it", countDigitAsset(it)) }
+    )
+)
+private fun countDigitAsset(number: Int): Int = when (number) {
+    1 -> R.drawable.number1
+    2 -> R.drawable.number2
+    3 -> R.drawable.number3
+    4 -> R.drawable.number4
+    5 -> R.drawable.number5
+    6 -> R.drawable.number6
+    7 -> R.drawable.number7
+    8 -> R.drawable.number8
+    9 -> R.drawable.number9
+    else -> R.drawable.number10
+}
+private val produceSortPages = listOf(
+    listOf(
+        ProduceItem("banana", true, R.drawable.sort_banana, "It is a yellow fruit."),
+        ProduceItem("strawberry", true, R.drawable.sort_strawberry, "It is a red fruit with little seeds."),
+        ProduceItem("grapes", true, R.drawable.sort_grapes, "They grow together in a bunch."),
+        ProduceItem("cauliflower", false, R.drawable.sort_cauliflower, "It is a white vegetable."),
+        ProduceItem("tomato", false, R.drawable.sort_tomato, "It is round and red."),
+        ProduceItem("carrot", false, R.drawable.sort_carrot, "It is long and orange.")
+    ),
+    listOf(
+        ProduceItem("watermelon", true, R.drawable.sort_watermelon, "It is a big green fruit with a red middle."),
+        ProduceItem("orange", true, R.drawable.sort_orange, "It is a round orange fruit."),
+        ProduceItem("apple", true, R.drawable.sort_apple, "It is a round fruit."),
+        ProduceItem("broccoli", false, R.drawable.sort_broccoli, "It looks like a little green tree."),
+        ProduceItem("potato", false, R.drawable.sort_potato, "It is a brown vegetable."),
+        ProduceItem("cucumber", false, R.drawable.sort_cucumber, "It is a long green vegetable.")
+    )
+)
+private val writingTargets = ('A'..'Z').map { it.toString() } + (0..9).map { it.toString() }
+
+private fun personalizedTeacherLine(line: String, name: String): String {
+    if (name.isBlank() || line.contains(name, ignoreCase = true)) return line
+    return when {
+        line == "Hello, little explorer! What would you like to play?" -> "Hello, $name! What would you like to play?"
+        line == PRAISE -> "Very good, $name. You get a star."
+        line.startsWith("$PRAISE ") -> "Very good, $name. You get a star. ${line.removePrefix(PRAISE).trim()}"
+        line == TRY_AGAIN -> "Please try again, $name."
+        line.startsWith("$TRY_AGAIN Hint:") -> "Please try again, $name. ${line.removePrefix(TRY_AGAIN).trim()}"
+        line.endsWith("?") -> "${line.dropLast(1)}, $name?"
+        else -> line
+    }
+}
 
 private fun playMunchSound(context: android.content.Context) {
     val player = MediaPlayer.create(context.applicationContext, R.raw.munch) ?: return
@@ -181,33 +318,77 @@ fun LittleLearnerApp() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val teacher = remember { TeacherVoice(context) }
     DisposableEffect(teacher) { onDispose { teacher.shutdown() } }
+    val preferences = remember { context.getSharedPreferences("little_learner_profile", android.content.Context.MODE_PRIVATE) }
+    var childName by remember { mutableStateOf(preferences.getString("child_name", "Aashvi")?.ifBlank { "Aashvi" } ?: "Aashvi") }
+    var nameReady by remember { mutableStateOf(preferences.contains("child_name")) }
+    var editingName by remember { mutableStateOf(false) }
+    var nameDraft by remember { mutableStateOf(childName) }
     var game by remember { mutableStateOf<String?>(null) }
+    val speak: (String) -> Unit = remember(childName) {
+        { line -> teacher.speak(personalizedTeacherLine(line, childName)) }
+    }
     MaterialTheme(colorScheme = lightColorScheme(primary = Coral, background = Cream, surface = Cream)) {
         Surface(Modifier.fillMaxSize(), color = Cream) {
-            when (game) {
-                "colours" -> ColourGame(onBack = { game = null }, teacher = teacher::speak)
-                "counting" -> CountingGame(onBack = { game = null }, teacher = teacher::speak)
-                "shapes" -> ShapeGame(onBack = { game = null }, teacher = teacher::speak)
-                "animals" -> AnimalGame(onBack = { game = null }, teacher = teacher::speak)
-                "produce" -> ProduceGame(onBack = { game = null }, teacher = teacher::speak)
-                "match" -> MatchGame(onBack = { game = null }, teacher = teacher::speak)
-                else -> HomeScreen(onPlay = { game = it }, teacher = teacher::speak)
+            if (!nameReady || editingName) {
+                NameEntryScreen(
+                    name = nameDraft,
+                    onNameChange = { nameDraft = it },
+                    onSave = {
+                        childName = nameDraft.trim().ifBlank { "Aashvi" }
+                        preferences.edit().putString("child_name", childName).apply()
+                        nameReady = true
+                        editingName = false
+                        game = null
+                    }
+                )
+            } else when (game) {
+                "colours" -> ColourGame(onBack = { game = null }, teacher = speak)
+                "counting" -> CountingGame(onBack = { game = null }, teacher = speak)
+                "shapes" -> ShapeGame(onBack = { game = null }, teacher = speak)
+                "animals" -> AnimalGame(onBack = { game = null }, teacher = speak)
+                "produce" -> ProduceGame(onBack = { game = null }, teacher = speak)
+                "match" -> MatchGame(onBack = { game = null }, teacher = speak)
+                "writing" -> WritingGame(onBack = { game = null }, childName = childName, teacher = speak)
+                else -> HomeScreen(
+                    childName = childName,
+                    onPlay = { game = it },
+                    onEditName = { nameDraft = childName; editingName = true },
+                    teacher = speak
+                )
             }
         }
     }
 }
 
 @Composable
-private fun HomeScreen(onPlay: (String) -> Unit, teacher: (String) -> Unit) {
+private fun NameEntryScreen(name: String, onNameChange: (String) -> Unit, onSave: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(26.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Text("What is your name?", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = Ink, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(16.dp))
+        OutlinedTextField(value = name, onValueChange = onNameChange, singleLine = true, label = { Text("Child's name") })
+        Spacer(Modifier.height(18.dp))
+        Button(onClick = onSave, shape = RoundedCornerShape(18.dp), colors = ButtonDefaults.buttonColors(containerColor = Coral)) {
+            Text("Let's play!", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        }
+        if (name.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text("The teacher will say ${name.trim()}'s name while you play.", color = Ink.copy(alpha = .7f), textAlign = TextAlign.Center)
+        }
+    }
+}
+
+@Composable
+private fun HomeScreen(childName: String, onPlay: (String) -> Unit, onEditName: () -> Unit, teacher: (String) -> Unit) {
     val games = listOf(
         GameCard("Colours", "Find a colour", "🎨", Color(0xFFFFE7DF), "colours"),
         GameCard("Counting", "Count 1 to 5", "⭐", Color(0xFFFFF0C9), "counting"),
         GameCard("Shapes", "Drag each object to its shape", "🔺", Color(0xFFE5F1E0), "shapes"),
         GameCard("Animals", "Who says moo?", "🐱", Color(0xFFE4F1F6), "animals"),
         GameCard("Fruits & Veg", "Find it for the cow", "🍎", Color(0xFFECE5F5), "produce"),
-        GameCard("Match", "Match the pictures", "🧩", Color(0xFFFFEAC4), "match")
+        GameCard("Match", "Match the pictures", "🧩", Color(0xFFFFEAC4), "match"),
+        GameCard("Writing", "Write a letter or number", "✏️", Color(0xFFE8E7FB), "writing")
     )
-    LaunchedEffect(Unit) { teacher("Hello, little explorer! What would you like to play?") }
+    LaunchedEffect(childName) { teacher("Hello, $childName! What would you like to play?") }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -220,11 +401,16 @@ private fun HomeScreen(onPlay: (String) -> Unit, teacher: (String) -> Unit) {
                 Text("A happy place to play", fontSize = 13.sp, color = Ink.copy(alpha = .65f))
             }
             Spacer(Modifier.weight(1f))
-            Text("🌼", fontSize = 30.sp)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("🌼", fontSize = 26.sp)
+                TextButton(onClick = onEditName, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
+                    Text("$childName ✎", fontSize = 12.sp, color = Ink)
+                }
+            }
         }
         Spacer(Modifier.height(24.dp))
         Column(Modifier.fillMaxWidth().background(Color(0xFFFFE8A9), RoundedCornerShape(28.dp)).padding(21.dp)) {
-            Text("Hello, little explorer!", fontSize = 25.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
+            Text("Hello, $childName!", fontSize = 25.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
             Spacer(Modifier.height(5.dp))
             Text("What shall we play today?", fontSize = 16.sp, color = Ink.copy(alpha = .78f))
             Spacer(Modifier.height(14.dp))
@@ -331,75 +517,249 @@ private fun NextButton(label: String, onClick: () -> Unit) {
 }
 
 @Composable
+private fun PageNavigation(page: Int, pageCount: Int, onSelect: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = { onSelect((page - 1).coerceAtLeast(0)) }, enabled = page > 0) { Text("‹ Previous") }
+        Text("Page ${page + 1} of $pageCount", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Ink)
+        TextButton(onClick = { onSelect((page + 1).coerceAtMost(pageCount - 1)) }, enabled = page < pageCount - 1) { Text("Next ›") }
+    }
+}
+
+@Composable
+private fun ImageLineMatchGame(
+    title: String,
+    prompt: String,
+    subtext: String,
+    pageData: ImageMatchPage,
+    page: Int,
+    pageCount: Int,
+    onPageChange: (Int) -> Unit,
+    onBack: () -> Unit,
+    teacher: (String) -> Unit,
+    hint: String
+) {
+    val matched = remember(page) { mutableStateMapOf<Int, Int>() }
+    var orders by remember(page) { mutableStateOf(randomizedOrders(pageData.left.size)) }
+    val leftOrder = orders.first
+    val rightOrder = orders.second
+    var mistakes by remember(page) { mutableIntStateOf(0) }
+    var showHint by remember(page) { mutableStateOf(false) }
+    var message by remember(page) { mutableStateOf("") }
+    var drag by remember(page) { mutableStateOf<LineDrag?>(null) }
+    var boardOrigin by remember(page) { mutableStateOf(Offset.Zero) }
+    val leftRects = remember(page) { mutableStateMapOf<Int, Rect>() }
+    val rightRects = remember(page) { mutableStateMapOf<Int, Rect>() }
+    val leftCenters = remember(page) { mutableStateMapOf<Int, Offset>() }
+    val rightCenters = remember(page) { mutableStateMapOf<Int, Offset>() }
+    val rowHeight = (532f / pageData.left.size).dp
+    val completed = matched.size == pageData.left.size
+
+    GameScreen(title, prompt, onBack, teacher, subtext) {
+        PageNavigation(page, pageCount, onPageChange)
+        BoxWithConstraints(Modifier.fillMaxWidth().height(532.dp).onGloballyPositioned { boardOrigin = it.positionInRoot() }) {
+            Column {
+                pageData.left.indices.forEach { rowIndex ->
+                    Row(Modifier.fillMaxWidth().height(rowHeight), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { leftRects[rowIndex] = localBounds(it, boardOrigin) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            MatchTile(
+                                item = pageData.left[leftOrder[rowIndex]],
+                                completed = rowIndex in matched.keys,
+                                onImagePositioned = { leftCenters[rowIndex] = localCenter(it, boardOrigin) }
+                            )
+                        }
+                        Box(
+                            Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { rightRects[rowIndex] = localBounds(it, boardOrigin) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            MatchTile(
+                                item = pageData.right[rightOrder[rowIndex]],
+                                completed = rowIndex in matched.values,
+                                onImagePositioned = { rightCenters[rowIndex] = localCenter(it, boardOrigin) }
+                            )
+                        }
+                    }
+                }
+            }
+            Canvas(Modifier.fillMaxSize().zIndex(2f).pointerInput(matched.size, mistakes, page, boardOrigin) {
+                detectDragGestures(
+                    onDragStart = { point ->
+                        val left = leftRects.entries.firstOrNull { it.value.contains(point) && it.key !in matched.keys }
+                        val right = rightRects.entries.firstOrNull { it.value.contains(point) && it.key !in matched.values }
+                        if (left != null) leftCenters[left.key]?.let { drag = LineDrag(0, left.key, it, point) }
+                        else if (right != null) rightCenters[right.key]?.let { drag = LineDrag(1, right.key, it, point) }
+                    },
+                    onDrag = { change, delta ->
+                        drag = drag?.let { it.copy(current = it.current + delta) }
+                        change.consume()
+                    },
+                    onDragEnd = {
+                        val path = drag
+                        if (path != null) {
+                            val other = if (path.side == 0) rightRects else leftRects
+                            val targetRow = other.entries.firstOrNull { it.value.contains(path.current) }?.key
+                            val leftRow = if (path.side == 0) path.index else targetRow
+                            val rightRow = if (path.side == 0) targetRow else path.index
+                            val correct = leftRow != null && rightRow != null &&
+                                pageData.left[leftOrder[leftRow]].key == pageData.right[rightOrder[rightRow]].key
+                            if (leftRow != null && rightRow != null && correct) {
+                                matched[leftRow] = rightRow
+                                mistakes = 0
+                                showHint = false
+                                message = if (matched.size == pageData.left.size) "$PRAISE All matched!" else PRAISE
+                                teacher(message)
+                            } else {
+                                mistakes++
+                                showHint = mistakes >= 3
+                                message = if (showHint) "$TRY_AGAIN Hint: $hint" else TRY_AGAIN
+                                teacher(message)
+                            }
+                        }
+                        drag = null
+                    },
+                    onDragCancel = { drag = null }
+                )
+            }) {
+                matched.forEach { (leftRow, rightRow) ->
+                    val start = leftCenters[leftRow] ?: return@forEach
+                    val end = rightCenters[rightRow] ?: return@forEach
+                    val color = lineColors[leftRow % lineColors.size]
+                    drawLine(color, start, end, strokeWidth = 6.dp.toPx(), cap = StrokeCap.Round)
+                    drawCircle(color, radius = 7.dp.toPx(), center = start)
+                    drawCircle(color, radius = 7.dp.toPx(), center = end)
+                }
+                drag?.let { path ->
+                    drawLine(Lavender, path.anchor, path.current, strokeWidth = 6.dp.toPx(), cap = StrokeCap.Round)
+                    drawCircle(Lavender, radius = 7.dp.toPx(), center = path.current)
+                }
+            }
+        }
+        if (message.isNotEmpty()) {
+            Spacer(Modifier.height(7.dp))
+            AnswerFeedback(message, correct = message.contains("Very good"), hint = if (showHint) hint else null)
+        }
+        if (completed) {
+            Spacer(Modifier.height(7.dp))
+            NextButton("Play again") {
+                matched.clear()
+                orders = randomizedOrders(pageData.left.size)
+                mistakes = 0
+                showHint = false
+                message = ""
+            }
+        }
+    }
+}
+
+@Composable
+private fun MatchTile(item: ImageMatchItem, completed: Boolean, onImagePositioned: (LayoutCoordinates) -> Unit) {
+    Column(
+        Modifier.widthIn(max = 142.dp).fillMaxHeight().background(
+            color = if (completed) Color(0xFFE4F1E6) else Color.White,
+            shape = RoundedCornerShape(17.dp)
+        ).padding(3.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Image(painterResource(item.image), contentDescription = item.label, modifier = Modifier.weight(1f).fillMaxWidth().onGloballyPositioned(onImagePositioned), contentScale = ContentScale.Fit)
+        Text(item.label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 1)
+    }
+}
+
+@Composable
 private fun ColourGame(onBack: () -> Unit, teacher: (String) -> Unit) {
-    val rounds = listOf(
-        Triple("blue", Blue, listOf(Yellow, Blue, Green)),
-        Triple("red", Coral, listOf(Lavender, Coral, Blue)),
-        Triple("yellow", Yellow, listOf(Green, Yellow, Coral))
-    )
-    var round by remember { mutableIntStateOf(0) }
+    var page by remember { mutableIntStateOf(0) }
+    if (page == 2) {
+        ImageLineMatchGame(
+            title = "Colours", prompt = "Can you match each crayon to the same colour?", subtext = "Drag a line from each crayon to a matching picture",
+            pageData = colourPageThree, page = page, pageCount = 3, onPageChange = { page = it }, onBack = onBack, teacher = teacher,
+            hint = "look for a picture with the same colour"
+        )
+    } else {
+        ColourFindPage(page, onPageChange = { page = it }, onBack = onBack, teacher = teacher)
+    }
+}
+
+@Composable
+private fun ColourFindPage(page: Int, onPageChange: (Int) -> Unit, onBack: () -> Unit, teacher: (String) -> Unit) {
+    var targetIndex by remember { mutableIntStateOf((0..5).random()) }
     var result by remember { mutableStateOf<Boolean?>(null) }
     var mistakes by remember { mutableIntStateOf(0) }
     var hint by remember { mutableStateOf(false) }
-    val item = rounds[round % rounds.size]
-    GameScreen("Colours", "Can you find ${item.first}?", onBack, teacher) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            item.third.forEach { color ->
-                Box(Modifier.size(88.dp).background(Color.White, CircleShape).padding(8.dp).background(color, CircleShape)
-                    .clickable(enabled = result != true) {
-                        if (color == item.second) { result = true; mistakes = 0; hint = false; teacher(PRAISE) }
-                        else {
-                            result = false
-                            mistakes++
-                            teacher(if (mistakes == 3) "$TRY_AGAIN Hint: look for the ${item.first} circle." else TRY_AGAIN)
-                            if (mistakes == 3) hint = true
-                        }
-                    })
+    val items = colourPages[page]
+    val target = items[targetIndex]
+    fun resetForPage(newPage: Int) {
+        onPageChange(newPage)
+        targetIndex = (0..5).random()
+        result = null
+        mistakes = 0
+        hint = false
+    }
+    GameScreen("Colours", "Can you find something ${target.colour}?", onBack, teacher, "Choose the picture with that colour") {
+        PageNavigation(page, 3, ::resetForPage)
+        items.chunked(2).forEach { rowItems ->
+            Row(Modifier.fillMaxWidth().height(128.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                rowItems.forEach { item ->
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight().background(Color.White, RoundedCornerShape(20.dp))
+                            .clickable(enabled = result != true) {
+                                if (item == target) {
+                                    result = true
+                                    mistakes = 0
+                                    hint = false
+                                    teacher(PRAISE)
+                                } else {
+                                    result = false
+                                    mistakes++
+                                    if (mistakes >= 3) hint = true
+                                    teacher(if (mistakes >= 3) "$TRY_AGAIN Hint: look for the ${target.colour} ${target.objectName}." else TRY_AGAIN)
+                                }
+                            }.padding(7.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Image(painterResource(item.image), contentDescription = item.objectName, modifier = Modifier.weight(1f).fillMaxWidth(), contentScale = ContentScale.Fit)
+                        Text(item.objectName.replaceFirstChar { it.uppercase() }, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 1)
+                    }
+                }
             }
         }
-        Spacer(Modifier.height(25.dp))
-        result?.let { AnswerFeedback(if (it) PRAISE else TRY_AGAIN, it, if (hint) "Look for the ${item.first} circle." else null) }
-        if (result == true) { Spacer(Modifier.height(14.dp)); NextButton("Next colour") { round++; result = null } }
+        Spacer(Modifier.height(8.dp))
+        result?.let {
+            AnswerFeedback(if (it) PRAISE else TRY_AGAIN, it, if (hint) "Look for the ${target.colour} ${target.objectName}." else null)
+        }
+        if (result == true) {
+            Spacer(Modifier.height(8.dp))
+            NextButton("Find another colour") {
+                targetIndex = (targetIndex + (1..5).random()) % items.size
+                result = null
+                mistakes = 0
+                hint = false
+            }
+        }
     }
 }
 
 @Composable
 private fun CountingGame(onBack: () -> Unit, teacher: (String) -> Unit) {
-    var number by remember { mutableIntStateOf(1) }
-    var result by remember { mutableStateOf<Boolean?>(null) }
-    var mistakes by remember { mutableIntStateOf(0) }
-    var hint by remember { mutableStateOf(false) }
-    GameScreen("Counting", "How many stars?", onBack, teacher) {
-        Text("⭐ ".repeat(number).trim(), fontSize = 38.sp, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(21.dp))
-        (1..5).chunked(3).forEach { choices ->
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                choices.forEach { choice ->
-                    Box(Modifier.size(68.dp).background(Color(0xFFFFF0C9), RoundedCornerShape(21.dp))
-                        .clickable(enabled = result != true) {
-                            if (choice == number) { result = true; mistakes = 0; hint = false; teacher(PRAISE) }
-                            else {
-                                result = false
-                                mistakes++
-                                teacher(if (mistakes == 3) "$TRY_AGAIN Hint: count each star slowly." else TRY_AGAIN)
-                                if (mistakes == 3) hint = true
-                            }
-                        }, contentAlignment = Alignment.Center) { Text("$choice", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = Ink) }
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-        }
-        result?.let { AnswerFeedback(if (it) PRAISE else TRY_AGAIN, it, if (hint) "Count each star slowly." else null) }
-        if (result == true) { Spacer(Modifier.height(13.dp)); NextButton("Count again") { number = if (number == 5) 1 else number + 1; result = null } }
-    }
+    var page by remember { mutableIntStateOf(0) }
+    ImageLineMatchGame(
+        title = "Counting", prompt = "Count each group and match it to its number.", subtext = "Drag a line from the picture to the number",
+        pageData = countPages[page], page = page, pageCount = countPages.size, onPageChange = { page = it }, onBack = onBack, teacher = teacher,
+        hint = "count each picture carefully"
+    )
 }
 
 @Composable
 private fun ShapeGame(onBack: () -> Unit, teacher: (String) -> Unit) {
+    var page by remember { mutableIntStateOf(0) }
     val matched = remember { mutableStateMapOf<Int, Int>() }
-    var orders by remember { mutableStateOf(randomizedOrders(shapeObjects.size)) }
+    var orders by remember { mutableStateOf(randomizedOrders(6)) }
     val objectOrder = orders.first
     val shapeOrder = orders.second
+    val currentPage = shapePages[page]
     var mistakes by remember { mutableIntStateOf(0) }
     var hint by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
@@ -409,21 +769,34 @@ private fun ShapeGame(onBack: () -> Unit, teacher: (String) -> Unit) {
     val shapeRects = remember { mutableStateMapOf<Int, Rect>() }
     val objectCenters = remember { mutableStateMapOf<Int, Offset>() }
     val shapeCenters = remember { mutableStateMapOf<Int, Offset>() }
-    val completed = matched.size == shapeObjects.size
+    val rowHeight = (516f / shapePages[page].objects.size).dp
+    val completed = matched.size == currentPage.objects.size
+    fun selectPage(newPage: Int) {
+        if (newPage == page) return
+        page = newPage
+        matched.clear()
+        orders = randomizedOrders(6)
+        mistakes = 0
+        hint = false
+        message = ""
+        drag = null
+        objectRects.clear(); shapeRects.clear(); objectCenters.clear(); shapeCenters.clear()
+    }
     GameScreen("Shapes", "Can you match the shapes? Drag each object to its shape.", onBack, teacher, "Drag each object onto its shape") {
+        PageNavigation(page, shapePages.size, ::selectPage)
         BoxWithConstraints(
             Modifier.fillMaxWidth().height(516.dp).onGloballyPositioned { boardOrigin = it.positionInRoot() }
         ) {
             Column {
-                shapeObjects.forEachIndexed { index, item ->
-                    Row(Modifier.fillMaxWidth().height(86.dp), verticalAlignment = Alignment.CenterVertically) {
+                currentPage.objects.forEachIndexed { index, _ ->
+                    Row(Modifier.fillMaxWidth().height(rowHeight), verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { objectRects[index] = localBounds(it, boardOrigin) },
                             contentAlignment = Alignment.Center
                         ) {
                             Column(Modifier.widthIn(max = 126.dp).fillMaxHeight().background(Color.White, RoundedCornerShape(19.dp)).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                                 val objectIndex = objectOrder[index]
-                                val displayedItem = shapeObjects[objectIndex]
+                                val displayedItem = currentPage.objects[objectIndex]
                                 Image(painterResource(displayedItem.image), contentDescription = displayedItem.name, modifier = Modifier.size(58.dp).onGloballyPositioned { objectCenters[index] = localCenter(it, boardOrigin) }, contentScale = ContentScale.Fit)
                                 Text(displayedItem.name, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 1)
                             }
@@ -434,8 +807,8 @@ private fun ShapeGame(onBack: () -> Unit, teacher: (String) -> Unit) {
                         ) {
                             Column(Modifier.widthIn(max = 126.dp).fillMaxHeight().background(Color(0xFFEAF4E7), RoundedCornerShape(19.dp)).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                                 val shapeIndex = shapeOrder[index]
-                                ShapeGlyph(shapeNames[shapeIndex], Modifier.size(52.dp)) { shapeCenters[index] = localCenter(it, boardOrigin) }
-                                Text(shapeNames[shapeIndex], fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Ink)
+                                ShapeGlyph(currentPage.shapes[shapeIndex], Modifier.size(52.dp)) { shapeCenters[index] = localCenter(it, boardOrigin) }
+                                Text(currentPage.shapes[shapeIndex], fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Ink)
                             }
                         }
                     }
@@ -468,14 +841,14 @@ private fun ShapeGame(onBack: () -> Unit, teacher: (String) -> Unit) {
                                 matched[objectRow] = shapeRow
                                 mistakes = 0
                                 hint = false
-                                message = if (matched.size == shapeObjects.size) "$PRAISE All six matched!" else PRAISE
+                                message = if (matched.size == currentPage.objects.size) "$PRAISE All six matched!" else PRAISE
                                 teacher(message)
                             } else {
                                 mistakes++
                                 val clue = if (path.side == 0) {
-                                    "Try the ${shapeNames[objectOrder[path.index]].lowercase()} shape."
+                                    "Try the ${currentPage.shapes[objectOrder[path.index]].lowercase()} shape."
                                 } else {
-                                    "Try the ${shapeObjects[shapeOrder[path.index]].name}."
+                                    "Try the ${currentPage.objects[shapeOrder[path.index]].name}."
                                 }
                                 message = if (mistakes >= 3) "$TRY_AGAIN Hint: $clue" else TRY_AGAIN
                                 if (mistakes >= 3) hint = true
@@ -506,7 +879,7 @@ private fun ShapeGame(onBack: () -> Unit, teacher: (String) -> Unit) {
         }
         if (completed) {
             Spacer(Modifier.height(8.dp))
-            NextButton("Play again") { matched.clear(); orders = randomizedOrders(shapeObjects.size); mistakes = 0; hint = false; message = "" }
+            NextButton("Play again") { matched.clear(); orders = randomizedOrders(6); mistakes = 0; hint = false; message = "" }
         }
     }
 }
@@ -515,11 +888,11 @@ private fun ShapeGame(onBack: () -> Unit, teacher: (String) -> Unit) {
 private fun ShapeGlyph(name: String, modifier: Modifier = Modifier, onPositioned: (LayoutCoordinates) -> Unit = {}) {
     val color = when (name) {
         "Oval" -> Green
-        "Sphere" -> Coral
-        "Cone" -> Coral
-        "Circle" -> Yellow
-        "Cube" -> Blue
-        else -> Lavender
+        "Sphere", "Cone", "Heart" -> Coral
+        "Circle", "Star" -> Yellow
+        "Cube", "Rectangle" -> Blue
+        "Square" -> Lavender
+        else -> Color(0xFF9A75CF)
     }
     Canvas(modifier.onGloballyPositioned(onPositioned)) {
         val w = size.width
@@ -534,6 +907,46 @@ private fun ShapeGlyph(name: String, modifier: Modifier = Modifier, onPositioned
                 drawLine(Color.White, Offset(w * .29f, h * .57f), Offset(w * .71f, h * .57f), strokeWidth = h * .1f)
             }
             "Circle" -> drawCircle(color, radius = w * .34f, center = center)
+            "Crescent" -> {
+                val p = Path().apply {
+                    moveTo(w * .68f, h * .1f)
+                    cubicTo(w * .24f, h * .12f, w * .08f, h * .42f, w * .18f, h * .68f)
+                    cubicTo(w * .29f, h * .96f, w * .65f, h * .96f, w * .88f, h * .72f)
+                    cubicTo(w * .57f, h * .84f, w * .37f, h * .62f, w * .42f, h * .39f)
+                    cubicTo(w * .45f, h * .24f, w * .55f, h * .14f, w * .68f, h * .1f)
+                    close()
+                }
+                drawPath(p, color)
+            }
+            "Heart" -> {
+                val p = Path().apply {
+                    moveTo(w * .5f, h * .88f)
+                    cubicTo(w * .39f, h * .76f, w * .12f, h * .54f, w * .12f, h * .34f)
+                    cubicTo(w * .12f, h * .08f, w * .42f, h * .05f, w * .5f, h * .29f)
+                    cubicTo(w * .58f, h * .05f, w * .88f, h * .08f, w * .88f, h * .34f)
+                    cubicTo(w * .88f, h * .54f, w * .61f, h * .76f, w * .5f, h * .88f)
+                    close()
+                }
+                drawPath(p, color)
+            }
+            "Diamond" -> {
+                val p = Path().apply { moveTo(w * .5f, h * .08f); lineTo(w * .91f, h * .42f); lineTo(w * .5f, h * .92f); lineTo(w * .09f, h * .42f); close() }
+                drawPath(p, color)
+            }
+            "Star" -> {
+                val p = Path()
+                for (i in 0 until 10) {
+                    val radius = if (i % 2 == 0) .42f else .19f
+                    val angle = (-90.0 + i * 36.0) * Math.PI / 180.0
+                    val x = w * (.5f + radius * kotlin.math.cos(angle).toFloat())
+                    val y = h * (.5f + radius * kotlin.math.sin(angle).toFloat())
+                    if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+                }
+                p.close()
+                drawPath(p, color)
+            }
+            "Square" -> drawRect(color, topLeft = Offset(w * .15f, h * .15f), size = androidx.compose.ui.geometry.Size(w * .7f, h * .7f))
+            "Rectangle" -> drawRect(color, topLeft = Offset(w * .1f, h * .28f), size = androidx.compose.ui.geometry.Size(w * .8f, h * .44f))
             "Cube" -> {
                 val top = Path().apply { moveTo(w*.5f,h*.12f); lineTo(w*.88f,h*.32f); lineTo(w*.5f,h*.52f); lineTo(w*.12f,h*.32f); close() }
                 val left = Path().apply { moveTo(w*.12f,h*.32f); lineTo(w*.5f,h*.52f); lineTo(w*.5f,h*.91f); lineTo(w*.12f,h*.71f); close() }
@@ -544,6 +957,154 @@ private fun ShapeGlyph(name: String, modifier: Modifier = Modifier, onPositioned
                 val p = Path().apply { moveTo(w*.5f,h*.12f); lineTo(w*.9f,h*.84f); lineTo(w*.1f,h*.84f); close() }
                 drawPath(p, color)
             }
+        }
+    }
+}
+
+private fun drawWritingGuide(canvas: android.graphics.Canvas, target: String, width: Float, height: Float, colour: Int) {
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = colour
+        textAlign = android.graphics.Paint.Align.CENTER
+        textSize = minOf(width, height) * .68f
+        typeface = android.graphics.Typeface.create("sans-serif-rounded", android.graphics.Typeface.BOLD)
+    }
+    val baseline = height / 2f - (paint.ascent() + paint.descent()) / 2f
+    canvas.drawText(target, width / 2f, baseline, paint)
+}
+
+private fun handwritingMatches(target: String, strokes: List<WritingStroke>): Boolean {
+    if (strokes.isEmpty()) return false
+    val side = 128
+    val guide = android.graphics.Bitmap.createBitmap(side, side, android.graphics.Bitmap.Config.ARGB_8888)
+    val drawing = android.graphics.Bitmap.createBitmap(side, side, android.graphics.Bitmap.Config.ARGB_8888)
+    try {
+        drawWritingGuide(android.graphics.Canvas(guide), target, side.toFloat(), side.toFloat(), android.graphics.Color.BLACK)
+        val pen = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.BLACK
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 9f
+            strokeCap = android.graphics.Paint.Cap.ROUND
+            strokeJoin = android.graphics.Paint.Join.ROUND
+        }
+        val drawingCanvas = android.graphics.Canvas(drawing)
+        strokes.forEach { stroke ->
+            if (stroke.points.size == 1) {
+                val point = stroke.points.first()
+                drawingCanvas.drawCircle(point.x * side, point.y * side, pen.strokeWidth / 2f, pen)
+            } else {
+                val path = android.graphics.Path()
+                stroke.points.forEachIndexed { index, point ->
+                    if (index == 0) path.moveTo(point.x * side, point.y * side)
+                    else path.lineTo(point.x * side, point.y * side)
+                }
+                drawingCanvas.drawPath(path, pen)
+            }
+        }
+        val guidePixels = IntArray(side * side)
+        val drawingPixels = IntArray(side * side)
+        guide.getPixels(guidePixels, 0, side, 0, 0, side, side)
+        drawing.getPixels(drawingPixels, 0, side, 0, 0, side, side)
+        val guideInk = guidePixels.indices.filter { android.graphics.Color.alpha(guidePixels[it]) > 32 }
+        val drawingInk = drawingPixels.indices.filter { android.graphics.Color.alpha(drawingPixels[it]) > 32 }
+        if (guideInk.isEmpty() || drawingInk.size < 12) return false
+        val radius = 5
+        fun nearInk(pixels: IntArray, index: Int): Boolean {
+            val x = index % side
+            val y = index / side
+            for (dy in -radius..radius) for (dx in -radius..radius) {
+                val px = x + dx
+                val py = y + dy
+                if (px in 0 until side && py in 0 until side && android.graphics.Color.alpha(pixels[py * side + px]) > 32) return true
+            }
+            return false
+        }
+        val guideCoverage = guideInk.count { nearInk(drawingPixels, it) }.toFloat() / guideInk.size
+        val penPrecision = drawingInk.count { nearInk(guidePixels, it) }.toFloat() / drawingInk.size
+        return guideCoverage >= .38f && penPrecision >= .36f
+    } finally {
+        guide.recycle()
+        drawing.recycle()
+    }
+}
+
+@Composable
+private fun WritingGame(onBack: () -> Unit, childName: String, teacher: (String) -> Unit) {
+    var targetIndex by remember { mutableIntStateOf((0 until writingTargets.size).random()) }
+    val target = writingTargets[targetIndex]
+    val prompt = if (target[0].isDigit()) "Can you write the number $target, $childName?" else "Can you write the letter $target, $childName?"
+    val strokes = remember { mutableStateListOf<WritingStroke>() }
+    var activeStroke by remember { mutableStateOf<List<Offset>?>(null) }
+    var result by remember { mutableStateOf<Boolean?>(null) }
+    var canvasWidth by remember { mutableFloatStateOf(0f) }
+    var canvasHeight by remember { mutableFloatStateOf(0f) }
+    GameScreen("Writing", prompt, onBack, teacher, "Use your finger to write on the guide") {
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).background(Color.White, RoundedCornerShape(24.dp))) {
+            Canvas(
+                Modifier.fillMaxSize().onSizeChanged {
+                    canvasWidth = it.width.toFloat()
+                    canvasHeight = it.height.toFloat()
+                }.pointerInput(target) {
+                    detectDragGestures(
+                        onDragStart = { point ->
+                            result = null
+                            activeStroke = listOf(Offset(point.x / size.width, point.y / size.height))
+                        },
+                        onDrag = { change, _ ->
+                            activeStroke = activeStroke?.plus(Offset(change.position.x / size.width, change.position.y / size.height))
+                            change.consume()
+                        },
+                        onDragEnd = {
+                            activeStroke?.let { strokes.add(WritingStroke(it)) }
+                            activeStroke = null
+                        },
+                        onDragCancel = { activeStroke = null }
+                    )
+                }
+            ) {
+                drawContext.canvas.nativeCanvas.let { native ->
+                    val guideColour = android.graphics.Color.argb(68, 92, 103, 120)
+                    drawWritingGuide(native, target, size.width, size.height, guideColour)
+                }
+                val penWidth = 10.dp.toPx()
+                (strokes.map { it.points } + listOfNotNull(activeStroke)).forEach { points ->
+                    if (points.isEmpty()) return@forEach
+                    val path = Path()
+                    points.forEachIndexed { index, point ->
+                        val mapped = Offset(point.x * size.width, point.y * size.height)
+                        if (index == 0) path.moveTo(mapped.x, mapped.y) else path.lineTo(mapped.x, mapped.y)
+                    }
+                    if (points.size == 1) drawCircle(Coral, radius = penWidth / 2f, center = Offset(points[0].x * size.width, points[0].y * size.height))
+                    else drawPath(path, Coral, style = Stroke(width = penWidth, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                }
+            }
+            TextButton(
+                onClick = { strokes.clear(); activeStroke = null; result = null },
+                modifier = Modifier.align(Alignment.TopEnd).padding(5.dp),
+                colors = ButtonDefaults.textButtonColors(contentColor = Ink)
+            ) { Text("Clear", fontWeight = FontWeight.Bold) }
+        }
+        Spacer(Modifier.height(12.dp))
+        if (result == true) {
+            AnswerFeedback("Very good, $childName. You get a star.", correct = true)
+            Spacer(Modifier.height(10.dp))
+            NextButton("Next letter or number") {
+                targetIndex = (targetIndex + (1 until writingTargets.size).random()) % writingTargets.size
+                strokes.clear()
+                activeStroke = null
+                result = null
+            }
+        } else {
+            result?.let { AnswerFeedback("This is not $target, $childName. Please try again.", correct = false) }
+            Button(
+                onClick = {
+                    val matched = canvasWidth > 0f && canvasHeight > 0f && handwritingMatches(target, strokes.toList())
+                    result = matched
+                    teacher(if (matched) PRAISE else "This is not $target, $childName. Please try again.")
+                },
+                enabled = strokes.isNotEmpty(),
+                shape = RoundedCornerShape(18.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Coral)
+            ) { Text("Check my writing", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
         }
     }
 }
@@ -586,6 +1147,16 @@ private fun AnimalGame(onBack: () -> Unit, teacher: (String) -> Unit) {
 
 @Composable
 private fun ProduceGame(onBack: () -> Unit, teacher: (String) -> Unit) {
+    var page by remember { mutableIntStateOf(0) }
+    if (page == 0) {
+        ProduceCowPage(onBack, teacher, page, onPageChange = { page = it })
+    } else {
+        ProduceSortGame(onBack, teacher, page, onPageChange = { page = it }, items = produceSortPages[page - 1])
+    }
+}
+
+@Composable
+private fun ProduceCowPage(onBack: () -> Unit, teacher: (String) -> Unit, page: Int, onPageChange: (Int) -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     var index by remember { mutableIntStateOf(0) }
@@ -603,6 +1174,7 @@ private fun ProduceGame(onBack: () -> Unit, teacher: (String) -> Unit) {
     val target = produce[index % produce.size]
     val isEating = result == true
     GameScreen("Fruits & Veg", "Can you find the ${target.name}?", onBack, teacher, "Tap the picture the teacher names") {
+        PageNavigation(page, 3, onPageChange)
         BoxWithConstraints(Modifier.fillMaxWidth().height(590.dp).onGloballyPositioned { boardOrigin = it.positionInRoot() }) {
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Row(Modifier.fillMaxWidth().height(125.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -689,6 +1261,113 @@ private fun ProduceGame(onBack: () -> Unit, teacher: (String) -> Unit) {
         }
         Spacer(Modifier.height(15.dp))
         result?.let { if (!it) AnswerFeedback(TRY_AGAIN, false, if (hint) target.hint else null) else Text("Yum! Munch, munch! 🐮⭐", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = Green) }
+    }
+}
+
+@Composable
+private fun ProduceSortGame(
+    onBack: () -> Unit,
+    teacher: (String) -> Unit,
+    page: Int,
+    onPageChange: (Int) -> Unit,
+    items: List<ProduceItem>
+) {
+    val sorted = remember(page) { mutableStateMapOf<Int, Boolean>() }
+    var mistakes by remember(page) { mutableIntStateOf(0) }
+    var showHint by remember(page) { mutableStateOf(false) }
+    var message by remember(page) { mutableStateOf("") }
+    var drag by remember(page) { mutableStateOf<LineDrag?>(null) }
+    var boardOrigin by remember(page) { mutableStateOf(Offset.Zero) }
+    val itemRects = remember(page) { mutableStateMapOf<Int, Rect>() }
+    val basketRects = remember(page) { mutableStateMapOf<String, Rect>() }
+    val completed = sorted.size == items.size
+    GameScreen("Fruits & Veg", "Can you sort the fruits and vegetables?", onBack, teacher, "Drag each picture to the right basket") {
+        PageNavigation(page, 3, onPageChange)
+        BoxWithConstraints(Modifier.fillMaxWidth().height(420.dp).onGloballyPositioned { boardOrigin = it.positionInRoot() }) {
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                items.chunked(2).forEachIndexed { rowIndex, rowItems ->
+                    Row(Modifier.fillMaxWidth().height(91.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                        rowItems.forEachIndexed { columnIndex, item ->
+                            val itemIndex = rowIndex * 2 + columnIndex
+                            Column(
+                                Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { itemRects[itemIndex] = localBounds(it, boardOrigin) }
+                                    .background(if (itemIndex in sorted) Color(0xFFE4F1E6) else Color.White, RoundedCornerShape(18.dp)).padding(5.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                if (itemIndex in sorted) Text("⭐", fontSize = 22.sp)
+                                else {
+                                    Image(painterResource(item.image), contentDescription = item.name, modifier = Modifier.weight(1f).fillMaxWidth(), contentScale = ContentScale.Fit)
+                                    Text(item.name.replaceFirstChar { it.uppercase() }, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().height(115.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    listOf("fruit" to "Fruit basket 🍎", "vegetable" to "Vegetable basket 🥕").forEach { (kind, label) ->
+                        Box(
+                            Modifier.weight(1f).fillMaxHeight().onGloballyPositioned { basketRects[kind] = localBounds(it, boardOrigin) }
+                                .background(if (kind == "fruit") Color(0xFFFFE8C6) else Color(0xFFE4F1E6), RoundedCornerShape(22.dp)),
+                            contentAlignment = Alignment.Center
+                        ) { Text("🧺\n$label", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Ink, textAlign = TextAlign.Center, lineHeight = 23.sp) }
+                    }
+                }
+            }
+            Canvas(Modifier.fillMaxSize().zIndex(3f).pointerInput(sorted.size, mistakes, page, boardOrigin) {
+                detectDragGestures(
+                    onDragStart = { point ->
+                        val source = itemRects.entries.firstOrNull { it.value.contains(point) && it.key !in sorted }
+                        source?.let { drag = LineDrag(0, it.key, point, point) }
+                    },
+                    onDrag = { change, delta ->
+                        drag = drag?.let { it.copy(current = it.current + delta) }
+                        change.consume()
+                    },
+                    onDragEnd = {
+                        val path = drag
+                        if (path != null) {
+                            val item = items[path.index]
+                            val basket = basketRects.entries.firstOrNull { it.value.contains(path.current) }?.key
+                            val correctBasket = if (item.isFruit) "fruit" else "vegetable"
+                            if (basket == correctBasket) {
+                                sorted[path.index] = true
+                                mistakes = 0
+                                showHint = false
+                                message = if (sorted.size == items.size) "$PRAISE All sorted!" else PRAISE
+                                teacher(message)
+                            } else {
+                                mistakes++
+                                showHint = mistakes >= 3
+                                val clue = if (item.isFruit) "Put the ${item.name} in the fruit basket." else "Put the ${item.name} in the vegetable basket."
+                                message = if (showHint) "$TRY_AGAIN Hint: $clue" else TRY_AGAIN
+                                teacher(message)
+                            }
+                        }
+                        drag = null
+                    },
+                    onDragCancel = { drag = null }
+                )
+            }) {
+                drag?.let { path -> drawCircle(Lavender, radius = 8.dp.toPx(), center = path.current) }
+            }
+            drag?.let { path ->
+                val item = items[path.index]
+                Image(
+                    painterResource(item.image), contentDescription = "Moving ${item.name}",
+                    modifier = Modifier.offset { androidx.compose.ui.unit.IntOffset(path.current.x.roundToInt() - 30.dp.roundToPx(), path.current.y.roundToInt() - 30.dp.roundToPx()) }
+                        .size(60.dp).zIndex(4f), contentScale = ContentScale.Fit
+                )
+            }
+        }
+        if (message.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            AnswerFeedback(message, correct = message.contains("Very good"), hint = if (showHint) message.substringAfter("Hint: ", "") else null)
+        }
+        if (completed) {
+            Spacer(Modifier.height(8.dp))
+            NextButton("Sort again") { sorted.clear(); mistakes = 0; showHint = false; message = "" }
+        }
     }
 }
 

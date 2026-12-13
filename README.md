@@ -1,15 +1,17 @@
 # Little Learner — Android preschool game
 
-A cheerful, offline-first game for a 3-year-old, with big tap targets and six short activities:
+A cheerful, offline-first game for a 3-year-old, with big tap targets and these activities:
 - Find a colour
 - Count stars from 1 to 5
-- Spot a shape
+- Match objects to shapes across three pages
+- Trace letters and numbers by finger
 - Match an animal to its sound
-- Find fruit and vegetables for a hungry cow
+- Find fruit and vegetables for a hungry cow, then sort produce into baskets
 - Match six picture pairs by dragging a line between them
-- Drag six objects from the supplied page 8 pictures to their matching shapes
+- Match counted picture groups to numbers from 1 to 10
+- Find colours in two pages of six pictures, then match crayons to pictures
 
-The home screen uses a simple two-column game menu. An English text-to-speech teacher voice reads the prompts, praise, and retry messages, and repeats the current prompt after ten seconds without a touch. The app prefers an installed local English voice marked as female; available voice choices depend on the Android device. After three wrong answers, the teacher gives a hint. Correct fruit or vegetable choices animate to the cow and play a soft munch sound. The fruit, vegetable, animal, and shape object pictures are cropped from the supplied activity-book PDFs. The app has no ads, accounts, analytics, network permissions, or in-app purchases.
+The home screen uses a simple two-column game menu. The child's name is collected at first launch (prefilled with Aashvi), saved on the device, and used by the teacher in prompts and feedback. An English text-to-speech teacher voice reads the prompts, praise, and retry messages, and repeats the current prompt after ten seconds without a touch. The app prefers an installed local English voice marked as female; available voice choices depend on the Android device. After three wrong answers, the teacher gives a hint. Correct fruit or vegetable choices animate to the cow and play a soft munch sound. New fruit and vegetable sorting pages use six mixed pictures and fruit/vegetable baskets. The fruit, vegetable, animal, colour, counting, and shape pictures are cropped from the supplied activity-book PDFs. Writing checks uppercase letters and numbers locally against a faint guide. The app has no ads, accounts, analytics, network permissions, or in-app purchases.
 
 ## Open and run
 1. Install Android Studio (latest stable version).
